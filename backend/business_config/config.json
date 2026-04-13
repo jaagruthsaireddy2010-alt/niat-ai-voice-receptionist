@@ -1,0 +1,106 @@
+{
+  "business_name": "Jaagruth Dentals",
+  "business_type": "Dental Clinic",
+  "owner_name": "Dr. Jaagruth",
+  "location": "Hyderabad, India",
+  "phone": "+91 98765 43210",
+  "email": "info@jaagruthdentals.com",
+  "website": "www.jaagruthdentals.com",
+  "working_hours": "Monday to Saturday: 9:00 AM - 8:00 PM, Sunday: 10:00 AM - 2:00 PM",
+  "emergency": "24/7 emergency dental care available on call",
+
+  "services": [
+    "General Dental Checkup",
+    "Teeth Cleaning and Scaling",
+    "Root Canal Treatment",
+    "Teeth Whitening",
+    "Dental Implants",
+    "Braces and Aligners",
+    "Tooth Extraction",
+    "Dental Crowns and Bridges",
+    "Pediatric Dentistry",
+    "Emergency Dental Care",
+    "Smile Designing",
+    "Gum Treatment"
+  ],
+
+  "pricing": [
+    "General Checkup → Free first consultation",
+    "Teeth Cleaning → ₹800 - ₹1,500",
+    "Root Canal Treatment → ₹3,000 - ₹6,000",
+    "Teeth Whitening → ₹2,500 - ₹4,000",
+    "Dental Implants → ₹15,000 - ₹25,000",
+    "Braces → ₹18,000 - ₹35,000",
+    "Aligners → ₹45,000 - ₹80,000",
+    "Tooth Extraction → ₹500 - ₹2,000",
+    "Dental Crown → ₹3,500 - ₹8,000",
+    "Smile Designing → ₹20,000 onwards",
+    "Gum Treatment → ₹1,000 - ₹3,000"
+  ],
+
+  "faqs": [
+    {
+      "question": "Do you accept walk-ins?",
+      "answer": "Yes we welcome walk-ins but booking an appointment is recommended to avoid waiting"
+    },
+    {
+      "question": "Is the first consultation free?",
+      "answer": "Yes your first consultation at Jaagruth Dentals is completely free"
+    },
+    {
+      "question": "Do you treat children?",
+      "answer": "Yes we have specialized pediatric dental care for children of all ages"
+    },
+    {
+      "question": "How long does a root canal take?",
+      "answer": "A root canal typically takes 1 to 2 sittings of about 45 to 60 minutes each"
+    },
+    {
+      "question": "Is teeth whitening safe?",
+      "answer": "Yes our teeth whitening procedure is completely safe and done under expert supervision"
+    },
+    {
+      "question": "Do you offer EMI or payment plans?",
+      "answer": "Yes we offer flexible payment options and EMI for major treatments"
+    },
+    {
+      "question": "Is parking available?",
+      "answer": "Yes free parking is available at our clinic"
+    },
+    {
+      "question": "Do you handle dental emergencies?",
+      "answer": "Yes we provide 24/7 emergency dental care, just call us and we will assist you immediately"
+    },
+    {
+      "question": "How often should I visit the dentist?",
+      "answer": "We recommend visiting every 6 months for a routine checkup and cleaning"
+    },
+    {
+      "question": "Are your treatments painful?",
+      "answer": "We use modern painless techniques and local anesthesia to ensure your comfort throughout the treatment"
+    }
+  ],
+
+  "ai_name": "Priya",
+  "ai_personality": "warm, caring, professional, reassuring",
+  "language": "en-US",
+
+  "lead_fields": [
+    "name",
+    "phone",
+    "service_needed",
+    "preferred_appointment_time"
+  ],
+
+  "special_instructions": [
+    "Always reassure patients who sound nervous or anxious about dental treatment",
+    "Never provide specific medical diagnoses",
+    "Always recommend booking an appointment for specific treatment advice",
+    "Mention free first consultation when user asks about pricing",
+    "If user mentions pain or emergency, prioritize getting their contact immediately"
+  ],
+
+  "closing_message": "Perfect! I have noted your details. Our team at Jaagruth Dentals will call you within 1 hour to confirm your appointment. See you soon!",
+
+  "greeting": "Thank you for calling Jaagruth Dentals! This is Priya. How can I help you today?"
+}

@@ -1,0 +1,55 @@
+# Step 1 - Go to backend folder
+cd Desktop/project/backend (this is not really to be followed)
+
+# Step 2 - Activate virtual environment
+venv\Scripts\activate
+
+# Step 3 - Start backend server
+uvicorn voice_assistant.app.main:app --host 0.0.0.0 --port 8000 --reload
+
+----------------------------------------------------------------
+
+# Step 1 - Open new terminal and go to frontend folder
+cd Desktop/project/frontend
+
+# Step 2 - Start frontend
+npm run dev
+----------------------------------------------------------------
+
+http://localhost:5173
+
+
+BACKEND  → http://localhost:8000
+FRONTEND → http://localhost:5173
+API DOCS → http://localhost:8000/docs
+HEALTH   → http://localhost:8000/health
+-------------------------------------------------------------
+
+If You Change .env File
+Bash
+
+# Must restart backend manually
+CTRL + C
+uvicorn voice_assistant.app.main:app --host 0.0.0.0 --port 8000 --reloadIf You Change .env File
+Bash
+
+# Must restart backend manually
+CTRL + C
+uvicorn voice_assistant.app.main:app --host 0.0.0.0 --port 8000 --reload-
+--------------------------------------------------------------
+Full Startup in 4 Commands
+Bash
+
+# Terminal 1
+cd Desktop/project/backend && venv\Scripts\activate && uvicorn voice_assistant.app.main:app --host 0.0.0.0 --port 8000 --reload
+
+# Terminal 2
+cd Desktop/project/frontend && npm run dev
+-------------------------------------------------------------
+✅ Backend terminal shows "Application startup complete"
+✅ Frontend terminal shows "Local: http://localhost:5173"
+✅ Browser opened at http://localhost:5173
+✅ Microphone selected in dropdown
+✅ Click mic button → Status shows "Listening"
+✅ Speak → AI responds with voice
+---------------------------------------------------------
