@@ -170,7 +170,7 @@ class ConversationSession:
 
         # 1. Determine which of the 7 sets to use for THIS question
         from voice_assistant.app.constants import FILLER_SETS, FILLER_FIRST_TRIGGER, FILLER_INTERVAL
-        current_set = FILLER_SETS[self.question_count % 7]
+        current_set = FILLER_SETS[self.question_count % len(FILLER_SETS)]
         self.question_count += 1
 
         # 2. Define the background timer task for fillers

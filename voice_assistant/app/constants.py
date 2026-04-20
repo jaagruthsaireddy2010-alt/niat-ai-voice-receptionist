@@ -23,6 +23,7 @@ FILLER_SETS = [
     ["Hold on a sec.", "Scanning the details...", "Going over the details...", "I appreciate your patience, nearly there..."],
     ["Absolutely, checking now.", "Still checking...", "Sorry about the hold up...", "Just finalizing the details..."],
     ["Okay, give me a second.", "Still looking...", "Thanks for waiting...", "Just waiting for it to load..."],
+    ["Right, checking that.", "Sorting things out...", "I appreciate the wait...", "Nearly done with that..."],
 ]
 
 # ── Timer series ──────────────────────────────────────────────────
