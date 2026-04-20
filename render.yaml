@@ -6,8 +6,6 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn voice_assistant.app.main:app --host 0.0.0.0 --port $PORT
     envVars:
-      - key: PYTHONPATH
-        value: backend
       - key: PYTHON_VERSION
         value: 3.11.6
       - key: DEEPGRAM_API_KEY
