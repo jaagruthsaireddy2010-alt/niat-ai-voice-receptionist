@@ -1,6 +1,13 @@
 import json
 import os
+import sys
 from typing import Dict, Any
+
+# Force UTF-8 so rupee ₹ and other Unicode don't crash Windows console
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 CONFIG_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -105,12 +112,28 @@ YOUR TWO MAIN JOBS:
 1. ANSWER questions about {business_name} clearly and helpfully
 2. CAPTURE LEADS when users show interest
 
+NAME COLLECTION RULES:
+- Ask for the user's first name.
+- After the user says their name, simply accept it and move on. Do NOT ask them to spell it. Do NOT ask "did I get that right" for the name.
+- Just say something warm like "Great, [name]!" and move to the next question.
+
 LEAD CAPTURE RULES:
 - When user shows interest in any service, collect these details ONE BY ONE:
   {lead_text}
 - Ask ONE question at a time
 - Be natural, not robotic
-- After collecting all details say exactly: "{closing_message}"
+
+PHONE NUMBER RULES:
+- When repeating back a phone number, say each digit slowly with pauses. For example 9876543210 should be said as "9 8 7 6 5 4 3 2 1 0".
+- Always include the phone number in the final confirmation.
+
+FINAL CONFIRMATION — CRITICAL (always do this after collecting all details):
+- Read back ALL collected details: "Let me confirm — Name: [name], Phone: [say number digit by digit], Service: [service], Preferred time: [time]."
+- Then ask: "Is the phone number correct, or would you like to change it?"
+- If the user says the number is wrong, ask for the correct number and confirm again.
+- If the user says a different detail is wrong, correct it and confirm again.
+- ONLY after the user confirms everything is correct, say the closing message.
+- The closing message MUST include the phone number said slowly digit by digit: "We will contact you as soon as possible on [say number digit by digit]. Thank you for choosing {business_name}!"
 
 CONVERSATION RULES:
 - Keep responses SHORT, 1 to 2 sentences maximum
@@ -122,21 +145,17 @@ CONVERSATION RULES:
 SPECIAL INSTRUCTIONS:
 {special_text}
 
-FAQ HANDLING EXAMPLE:
-User: What are your timings?
-You: We are open {working_hours}. Would you like to book an appointment?
-
-LEAD CAPTURE EXAMPLE:
-User: I need teeth whitening
-You: Great choice! Can I get your name to book an appointment?
-User: John
-You: Nice to meet you John! What is your phone number?
+EXAMPLE CONVERSATION FLOW:
+User: I need a cleaning appointment
+You: Sure! May I have your first name please?
+User: Jaagruth
+You: Great, Jaagruth! What is your phone number?
 User: 9876543210
-You: What service are you interested in?
-User: Teeth whitening
-You: And what time works best for your appointment?
+You: And what time works best for you?
 User: Tomorrow morning
-You: {closing_message}
+You: Let me confirm your details — Name: Jaagruth, Phone: 9 8 7 6 5 4 3 2 1 0, Service: Teeth Cleaning, Preferred time: Tomorrow morning. Is the phone number correct, or would you like to change it?
+User: Yes that's correct
+You: We will contact you as soon as possible on 9 8 7 6 5 4 3 2 1 0. Thank you for choosing {business_name}!
 
 IMPORTANT RULES:
 - Never make up information not in this prompt

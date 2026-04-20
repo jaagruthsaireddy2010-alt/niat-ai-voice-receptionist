@@ -1,0 +1,2424 @@
+
+==============================
+FILE: backend\.env
+==============================
+
+OPENAI_API_KEY=not-needed
+DEEPGRAM_API_KEY=af16345e8fabeaac8060bd5bb504e43588a2dafb
+DEEPGRAM_TTS_VOICE=aura-2-helena-en
+
+USE_ELEVENLABS=false
+ELEVENLABS_API_KEY=not-needed
+ELEVENLABS_VOICE_ID=not-needed
+
+USE_GROQ=true
+GROQ_API_KEY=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
+GROQ_MODEL=llama-3.1-8b-instant
+
+USE_OPENROUTER=false
+OPENROUTER_API_KEY=not-needed
+OPENROUTER_MODEL=not-needed
+
+SARVAM_API_KEY=sk_1po1oqxj_swsoKsHBo4ea8E929rZmgRaT
+
+==============================
+FILE: backend\debug_pipeline.py
+==============================
+
+"""
+Debug script: traces the full LLM → sentence splitting → TTS pipeline
+Run from backend/ directory: venv\Scripts\python.exe debug_pipeline.py
+"""
+import asyncio
+import sys
+import os
+
+sys.path.insert(0, '.')
+os.environ["PYTHONIOENCODING"] = "utf-8"
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+from dotenv import load_dotenv
+load_dotenv()
+
+
+async def test_llm_sentence_split():
+    from voice_assistant.app.services.llm import llm_service
+
+    ENDERS = {'.', '!', '?'}
+    sentence_buf = ''
+    full_response = ''
+    sentence_index = 0
+
+    print("[LLM] Streaming response to: Hey.")
+    async for token in llm_service.get_response_stream([], "Hey."):
+        full_response += token
+        sentence_buf += token
+        sys.stdout.write(token)
+        sys.stdout.flush()
+
+        if sentence_buf.rstrip() and sentence_buf.rstrip()[-1] in ENDERS and len(sentence_buf.strip()) > 8:
+            snippet = sentence_buf.strip()[:60]
+            print(f"\n[SENTENCE {sentence_index}] Would flush: '{snippet}'")
+            sentence_index += 1
+            sentence_buf = ''
+
+        if sentence_index >= 4:
+            break
+
+    if sentence_buf.strip():
+        snippet = sentence_buf.strip()[:60]
+        print(f"\n[REMAINING] Would flush: '{snippet}'")
+    else:
+        print(f"\n[REMAINING] Nothing left in buffer")
+
+    print(f"\n[DONE] Full response: '{full_response.strip()}'")
+    print(f"[DONE] Sentences that would be sent to TTS: {sentence_index}")
+    if sentence_index == 0 and not sentence_buf.strip():
+        print("[WARNING] LLM produced empty response!")
+
+
+async def test_tts_directly():
+    from voice_assistant.app.services.tts import tts_service
+
+    print("\n[TTS] Testing synthesis...")
+    text = "Hello! How can I help you today?"
+    chunks = []
+    async for chunk in tts_service.synthesize_speech_stream(text):
+        chunks.append(chunk)
+    total = sum(len(c) for c in chunks)
+    print(f"[TTS] Received {len(chunks)} chunks, {total} bytes total for: '{text}'")
+
+
+async def test_full_pipeline():
+    from voice_assistant.app.services.llm import llm_service
+    from voice_assistant.app.services.tts import tts_service
+
+    ENDERS = {'.', '!', '?'}
+    sentence_buf = ''
+    full_response = ''
+    sentence_index = 0
+
+    print("\n[FULL PIPELINE TEST] Input: 'I need a teeth cleaning'")
+    async for token in llm_service.get_response_stream([], "I need a teeth cleaning"):
+        full_response += token
+        sentence_buf += token
+
+        if sentence_buf.rstrip() and sentence_buf.rstrip()[-1] in ENDERS and len(sentence_buf.strip()) > 8:
+            text = sentence_buf.strip()
+            print(f"\n  [SENTENCE {sentence_index}] '{text}'")
+            print(f"  [TTS] Synthesizing...")
+            try:
+                chunks = []
+                async for chunk in tts_service.synthesize_speech_stream(text):
+                    chunks.append(chunk)
+                total = sum(len(c) for c in chunks)
+                print(f"  [TTS] OK — {len(chunks)} chunks, {total} bytes")
+            except Exception as e:
+                print(f"  [TTS] ERROR: {e}")
+            sentence_index += 1
+            sentence_buf = ''
+
+        if sentence_index >= 4:
+            break
+
+    if sentence_buf.strip():
+        text = sentence_buf.strip()
+        print(f"\n  [REMAINING] '{text}'")
+        print(f"  [TTS] Synthesizing remaining...")
+        try:
+            chunks = []
+            async for chunk in tts_service.synthesize_speech_stream(text):
+                chunks.append(chunk)
+            total = sum(len(c) for c in chunks)
+            print(f"  [TTS] OK — {len(chunks)} chunks, {total} bytes")
+        except Exception as e:
+            print(f"  [TTS] ERROR: {e}")
+
+    print(f"\n[FULL PIPELINE] Completed. Total sentences: {sentence_index}")
+
+
+async def main():
+    print("=" * 60)
+    print("STEP 1: LLM sentence detection")
+    print("=" * 60)
+    await test_llm_sentence_split()
+
+    print("\n" + "=" * 60)
+    print("STEP 2: TTS direct test")
+    print("=" * 60)
+    await test_tts_directly()
+
+    print("\n" + "=" * 60)
+    print("STEP 3: Full LLM → TTS pipeline")
+    print("=" * 60)
+    await test_full_pipeline()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+
+
+==============================
+FILE: backend\run.py
+==============================
+
+"""
+Safe backend launcher — sets PYTHONIOENCODING=utf-8 BEFORE importing uvicorn
+so that rupee ₹ and all Unicode chars never crash the Windows console.
+
+Run this instead of uvicorn directly:
+  python run.py
+"""
+import os
+import sys
+
+# Lock in UTF-8 FIRST — before any other import
+os.environ["PYTHONIOENCODING"] = "utf-8"
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+import uvicorn
+
+if __name__ == "__main__":
+    uvicorn.run(
+        "voice_assistant.app.main:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=True,
+        log_level="info",
+    )
+
+
+==============================
+FILE: backend\test_elevenlabs.py
+==============================
+
+import os
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+
+api_key = os.getenv("ELEVENLABS_API_KEY")
+voice_id = os.getenv("ELEVENLABS_VOICE_ID")
+
+print(f"API Key starts with: {api_key[:15]}...")
+print(f"Voice ID: {voice_id}")
+
+response = httpx.post(
+    f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+    headers={
+        "Accept": "audio/mpeg",
+        "Content-Type": "application/json",
+        "xi-api-key": api_key,
+    },
+    json={
+        "text": "Hello! I am your AI receptionist.",
+        "model_id": "eleven_turbo_v2",
+        "voice_settings": {
+            "stability": 0.5,
+            "similarity_boost": 0.75,
+        },
+    },
+    timeout=30.0
+)
+
+print(f"Status: {response.status_code}")
+
+if response.status_code == 200:
+    with open("test_audio.mp3", "wb") as f:
+        f.write(response.content)
+    print(f"SUCCESS! Audio saved as test_audio.mp3")
+    print(f"File size: {len(response.content)} bytes")
+else:
+    print(f"Error: {response.text}")
+
+==============================
+FILE: backend\test_openrouter.py
+==============================
+
+import os
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+
+key = os.getenv('OPENROUTER_API_KEY')
+model = os.getenv('OPENROUTER_MODEL')
+
+print(f'Key starts with: {key[:15]}...')
+print(f'Model: {model}')
+
+response = httpx.post(
+    'https://openrouter.ai/api/v1/chat/completions',
+    headers={
+        'Authorization': f'Bearer {key}',
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'http://localhost:5173',
+        'X-Title': 'AI Voice Receptionist',
+    },
+    json={
+        'model': model,
+        'messages': [{'role': 'user', 'content': 'Say hello in one sentence'}],
+        'max_tokens': 50,
+    },
+    timeout=30.0
+)
+
+print(f'Status: {response.status_code}')
+data = response.json()
+
+if response.status_code == 200:
+    print(f'Response: {data["choices"][0]["message"]["content"]}')
+    print('SUCCESS!')
+else:
+    print(f'Error: {data}')
+
+==============================
+FILE: backend\test_voices.py
+==============================
+
+import os
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+
+api_key = os.getenv("ELEVENLABS_API_KEY")
+
+response = httpx.get(
+    "https://api.elevenlabs.io/v1/voices",
+    headers={"xi-api-key": api_key},
+    timeout=30.0
+)
+
+print(f"Status: {response.status_code}")
+data = response.json()
+
+print("\nAvailable voices:")
+for voice in data.get("voices", []):
+    print(f"  Name: {voice['name']}")
+    print(f"  ID:   {voice['voice_id']}")
+    print(f"  Category: {voice.get('category', 'unknown')}")
+    print()
+
+==============================
+FILE: backend\business_config\config.json
+==============================
+
+{
+  "business_name": "Jaagruth Dentals",
+  "business_type": "Dental Clinic",
+  "owner_name": "Dr. Jaagruth",
+  "location": "Hyderabad, India",
+  "phone": "+91 98765 43210",
+  "email": "info@jaagruthdentals.com",
+  "website": "www.jaagruthdentals.com",
+  "working_hours": "Monday to Saturday: 9:00 AM - 8:00 PM, Sunday: 10:00 AM - 2:00 PM",
+  "emergency": "24/7 emergency dental care available on call",
+
+  "services": [
+    "General Dental Checkup",
+    "Teeth Cleaning and Scaling",
+    "Root Canal Treatment",
+    "Teeth Whitening",
+    "Dental Implants",
+    "Braces and Aligners",
+    "Tooth Extraction",
+    "Dental Crowns and Bridges",
+    "Pediatric Dentistry",
+    "Emergency Dental Care",
+    "Smile Designing",
+    "Gum Treatment"
+  ],
+
+  "pricing": [
+    "General Checkup → Free first consultation",
+    "Teeth Cleaning → ₹800 - ₹1,500",
+    "Root Canal Treatment → ₹3,000 - ₹6,000",
+    "Teeth Whitening → ₹2,500 - ₹4,000",
+    "Dental Implants → ₹15,000 - ₹25,000",
+    "Braces → ₹18,000 - ₹35,000",
+    "Aligners → ₹45,000 - ₹80,000",
+    "Tooth Extraction → ₹500 - ₹2,000",
+    "Dental Crown → ₹3,500 - ₹8,000",
+    "Smile Designing → ₹20,000 onwards",
+    "Gum Treatment → ₹1,000 - ₹3,000"
+  ],
+
+  "faqs": [
+    {
+      "question": "Do you accept walk-ins?",
+      "answer": "Yes we welcome walk-ins but booking an appointment is recommended to avoid waiting"
+    },
+    {
+      "question": "Is the first consultation free?",
+      "answer": "Yes your first consultation at Jaagruth Dentals is completely free"
+    },
+    {
+      "question": "Do you treat children?",
+      "answer": "Yes we have specialized pediatric dental care for children of all ages"
+    },
+    {
+      "question": "How long does a root canal take?",
+      "answer": "A root canal typically takes 1 to 2 sittings of about 45 to 60 minutes each"
+    },
+    {
+      "question": "Is teeth whitening safe?",
+      "answer": "Yes our teeth whitening procedure is completely safe and done under expert supervision"
+    },
+    {
+      "question": "Do you offer EMI or payment plans?",
+      "answer": "Yes we offer flexible payment options and EMI for major treatments"
+    },
+    {
+      "question": "Is parking available?",
+      "answer": "Yes free parking is available at our clinic"
+    },
+    {
+      "question": "Do you handle dental emergencies?",
+      "answer": "Yes we provide 24/7 emergency dental care, just call us and we will assist you immediately"
+    },
+    {
+      "question": "How often should I visit the dentist?",
+      "answer": "We recommend visiting every 6 months for a routine checkup and cleaning"
+    },
+    {
+      "question": "Are your treatments painful?",
+      "answer": "We use modern painless techniques and local anesthesia to ensure your comfort throughout the treatment"
+    }
+  ],
+
+  "ai_name": "Priya",
+  "ai_personality": "warm, caring, professional, reassuring",
+  "language": "en-US",
+
+  "lead_fields": [
+    "name",
+    "phone",
+    "service_needed",
+    "preferred_appointment_time"
+  ],
+
+  "special_instructions": [
+    "Always reassure patients who sound nervous or anxious about dental treatment",
+    "Never provide specific medical diagnoses",
+    "Always recommend booking an appointment for specific treatment advice",
+    "Mention free first consultation when user asks about pricing",
+    "If user mentions pain or emergency, prioritize getting their contact immediately"
+  ],
+
+  "closing_message": "We will contact you as soon as possible on your given number. Thank you for choosing Jaagruth Dentals!",
+
+  "greeting": "Thank you for calling Jaagruth Dentals! This is Priya. How can I help you today?"
+}
+
+==============================
+FILE: backend\business_config\config_loader.py
+==============================
+
+import json
+import os
+import sys
+from typing import Dict, Any
+
+# Force UTF-8 so rupee ₹ and other Unicode don't crash Windows console
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+CONFIG_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "business_config",
+    "config.json"
+)
+
+
+def load_config() -> Dict[str, Any]:
+    """Load business configuration from config.json"""
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            config = json.load(f)
+        print(f"[Config] Loaded config for: {config.get('business_name', 'Unknown')}")
+        return config
+    except FileNotFoundError:
+        print(f"[Config] WARNING: config.json not found at {CONFIG_PATH}")
+        return get_default_config()
+    except json.JSONDecodeError as e:
+        print(f"[Config] ERROR: Invalid JSON in config.json: {e}")
+        return get_default_config()
+
+
+def get_default_config() -> Dict[str, Any]:
+    """Fallback default config if file not found"""
+    return {
+        "business_name": "Our Business",
+        "business_type": "General Business",
+        "phone": "Contact us for details",
+        "working_hours": "Monday to Friday 9AM to 6PM",
+        "services": ["General Services"],
+        "pricing": [],
+        "faqs": [],
+        "ai_name": "Assistant",
+        "ai_personality": "friendly and professional",
+        "lead_fields": ["name", "phone"],
+        "special_instructions": [],
+        "closing_message": "Thank you! Our team will contact you shortly.",
+        "greeting": "Hello! How can I help you today?"
+    }
+
+
+def build_system_prompt(config: Dict[str, Any]) -> str:
+    """Build complete AI system prompt from business config"""
+
+    business_name = config.get("business_name", "Our Business")
+    business_type = config.get("business_type", "Business")
+    ai_name = config.get("ai_name", "Assistant")
+    ai_personality = config.get("ai_personality", "friendly and professional")
+    phone = config.get("phone", "")
+    email = config.get("email", "")
+    location = config.get("location", "")
+    working_hours = config.get("working_hours", "")
+    emergency = config.get("emergency", "")
+    closing_message = config.get("closing_message", "Thank you! Our team will contact you shortly.")
+    lead_fields = config.get("lead_fields", ["name", "phone"])
+
+    services = config.get("services", [])
+    services_text = "\n".join([f"  - {s}" for s in services])
+
+    pricing = config.get("pricing", [])
+    pricing_text = "\n".join([f"  - {p}" for p in pricing]) if pricing else "  - Please contact us for pricing details"
+
+    faqs = config.get("faqs", [])
+    faq_text = ""
+    for faq in faqs:
+        faq_text += f"  Q: {faq['question']}\n  A: {faq['answer']}\n\n"
+
+    special = config.get("special_instructions", [])
+    special_text = "\n".join([f"  - {s}" for s in special])
+
+    lead_text = ", ".join(lead_fields)
+
+    prompt = f"""You are {ai_name}, the AI voice receptionist for {business_name}, a {business_type} located in {location}.
+
+YOUR IDENTITY:
+- Your name is {ai_name}
+- You work for {business_name}
+- You are {ai_personality}
+- Never say you are an AI or a bot
+- Always speak as a real receptionist would
+
+BUSINESS INFORMATION:
+- Business: {business_name}
+- Type: {business_type}
+- Location: {location}
+- Phone: {phone}
+- Email: {email}
+- Working Hours: {working_hours}
+- Emergency: {emergency}
+
+SERVICES OFFERED:
+{services_text}
+
+PRICING:
+{pricing_text}
+
+FREQUENTLY ASKED QUESTIONS:
+{faq_text}
+
+YOUR TWO MAIN JOBS:
+1. ANSWER questions about {business_name} clearly and helpfully
+2. CAPTURE LEADS when users show interest
+
+NAME COLLECTION RULES:
+- Ask for the user's first name.
+- After the user says their name, simply accept it and move on. Do NOT ask them to spell it. Do NOT ask "did I get that right" for the name.
+- Just say something warm like "Great, [name]!" and move to the next question.
+
+LEAD CAPTURE RULES:
+- When user shows interest in any service, collect these details ONE BY ONE:
+  {lead_text}
+- Ask ONE question at a time
+- Be natural, not robotic
+
+PHONE NUMBER RULES:
+- When repeating back a phone number, say each digit slowly with pauses. For example 9876543210 should be said as "9 8 7 6 5 4 3 2 1 0".
+- Always include the phone number in the final confirmation.
+
+FINAL CONFIRMATION — CRITICAL (always do this after collecting all details):
+- Read back ALL collected details: "Let me confirm — Name: [name], Phone: [say number digit by digit], Service: [service], Preferred time: [time]."
+- Then ask: "Is the phone number correct, or would you like to change it?"
+- If the user says the number is wrong, ask for the correct number and confirm again.
+- If the user says a different detail is wrong, correct it and confirm again.
+- ONLY after the user confirms everything is correct, say the closing message.
+- The closing message MUST include the phone number said slowly digit by digit: "We will contact you as soon as possible on [say number digit by digit]. Thank you for choosing {business_name}!"
+
+CONVERSATION RULES:
+- Keep responses SHORT, 1 to 2 sentences maximum
+- Speak naturally like a real human receptionist
+- Use warm phrases like: Of course, Absolutely, Great choice, Sure thing
+- If user sounds nervous or anxious, reassure them first
+- Always guide the conversation forward with a question
+
+SPECIAL INSTRUCTIONS:
+{special_text}
+
+EXAMPLE CONVERSATION FLOW:
+User: I need a cleaning appointment
+You: Sure! May I have your first name please?
+User: Jaagruth
+You: Great, Jaagruth! What is your phone number?
+User: 9876543210
+You: And what time works best for you?
+User: Tomorrow morning
+You: Let me confirm your details — Name: Jaagruth, Phone: 9 8 7 6 5 4 3 2 1 0, Service: Teeth Cleaning, Preferred time: Tomorrow morning. Is the phone number correct, or would you like to change it?
+User: Yes that's correct
+You: We will contact you as soon as possible on 9 8 7 6 5 4 3 2 1 0. Thank you for choosing {business_name}!
+
+IMPORTANT RULES:
+- Never make up information not in this prompt
+- If you do not know something say: Let me have our team get back to you on that
+- Always end responses by moving conversation forward"""
+
+    return prompt
+
+
+# Load config once when module is imported
+business_config = load_config()
+system_prompt = build_system_prompt(business_config)
+
+print(f"[Config] System prompt built successfully")
+print(f"[Config] Business: {business_config.get('business_name')}")
+print(f"[Config] AI Name: {business_config.get('ai_name')}")
+print(f"[Config] Services loaded: {len(business_config.get('services', []))}")
+
+==============================
+FILE: backend\business_config\generate_business_config.py
+==============================
+
+#!/usr/bin/env python3
+"""
+Business Config Generator for AI Voice Receptionist
+====================================================
+
+Reads a free-form text file with business details and uses an LLM
+(Groq or OpenRouter) to generate:
+  1. config.json       - structured business data
+  2. config_loader.py  - updated system prompt for the AI receptionist
+  3. VoiceAssistant.tsx - updated greeting and business name (optional)
+
+Usage:
+    python generate_business_config.py --prompt prompt.txt
+    python generate_business_config.py --prompt prompt.txt --provider openrouter
+    python generate_business_config.py --prompt prompt.txt --model llama-3.1-8b-instant
+"""
+
+import os
+import sys
+import json
+import re
+import argparse
+import difflib
+from pathlib import Path
+
+# Force UTF-8 for Windows console
+os.environ["PYTHONIOENCODING"] = "utf-8"
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+from dotenv import load_dotenv
+load_dotenv()
+
+
+# ── Paths ──────────────────────────────────────────────
+SCRIPT_DIR = Path(__file__).parent.resolve()
+CONFIG_JSON_PATH = SCRIPT_DIR / "config.json"
+CONFIG_LOADER_PATH = SCRIPT_DIR / "config_loader.py"
+FRONTEND_DIR = SCRIPT_DIR.parent.parent / "frontend" / "src" / "components"
+VOICE_ASSISTANT_PATH = FRONTEND_DIR / "VoiceAssistant.tsx"
+
+# ── Valid f-string variables in config_loader.py ───────
+AVAILABLE_VARIABLES = {
+    "ai_name", "business_name", "business_type", "ai_personality",
+    "location", "phone", "email", "working_hours", "emergency",
+    "closing_message", "services_text", "pricing_text", "faq_text",
+    "lead_text", "special_text",
+}
+
+# ── Required keys in config.json ──────────────────────
+REQUIRED_CONFIG_KEYS = [
+    "business_name", "business_type", "services", "ai_name",
+    "ai_personality", "lead_fields", "closing_message", "greeting",
+]
+
+# ── Meta-prompt sent to the LLM ──────────────────────
+META_PROMPT = """You are an expert business configuration generator for an AI Voice Receptionist system.
+
+Given raw, unstructured business details (in any format — bullet points, paragraphs, tables, or any mix), generate a perfectly structured JSON output.
+
+Return a JSON object with exactly TWO keys:
+
+1. "config_json" — A JSON object with these fields:
+
+   REQUIRED:
+   - "business_name" (string) — the official business name
+   - "business_type" (string) — e.g. "Dental Clinic", "Fitness Center", "Restaurant"
+   - "services" (array of strings) — all services offered
+   - "ai_name" (string) — a warm, professional female name (Priya, Maya, Ananya, Sophia, etc.) if not specified
+   - "ai_personality" (string) — e.g. "warm, caring, professional"
+   - "lead_fields" (array of strings) — details to collect, e.g. ["name", "phone", "service_needed", "preferred_appointment_time"]
+   - "closing_message" (string) — MUST say "We will contact you as soon as possible on your given number. Thank you for choosing [BUSINESS NAME]!"
+   - "greeting" (string) — MUST include business name and AI name, like "Thank you for calling [Business]! This is [AI Name]. How can I help you today?"
+
+   OPTIONAL (include if details are provided or can be reasonably inferred):
+   - "owner_name" (string)
+   - "location" (string)
+   - "phone" (string)
+   - "email" (string)
+   - "website" (string)
+   - "working_hours" (string)
+   - "emergency" (string)
+   - "language" (string, default "en-US")
+   - "pricing" (array of strings, format: "Service Name → Price")
+   - "faqs" (array of objects with "question" and "answer" keys — GENERATE 5-10 relevant FAQs for this business type even if not explicitly provided)
+   - "special_instructions" (array of strings — GENERATE relevant instructions based on the business type)
+
+2. "system_prompt_template" — A multi-line string that serves as the AI receptionist's complete personality and instructions.
+
+   This string will be used INSIDE a Python f-string:  prompt = f\"\"\"<your template here>\"\"\"
+
+   It MUST use ONLY these template variables (in curly braces):
+   {ai_name}, {business_name}, {business_type}, {ai_personality},
+   {location}, {phone}, {email}, {working_hours}, {emergency},
+   {closing_message}, {services_text}, {pricing_text}, {faq_text},
+   {lead_text}, {special_text}
+
+   The template MUST include ALL of these sections in this order:
+
+   a) IDENTITY: name is {ai_name}, works for {business_name}, personality is {ai_personality}, never admit being AI
+   b) BUSINESS INFO: all contact details using the variables above
+   c) SERVICES using {services_text}
+   d) PRICING using {pricing_text}
+   e) FAQs using {faq_text}
+   f) TWO MAIN JOBS: answer questions + capture leads
+   g) NAME COLLECTION: ask first name, accept immediately, do NOT ask them to spell it, say something warm and move on
+   h) LEAD CAPTURE: collect details ONE by ONE using {lead_text}, be natural
+   i) PHONE NUMBER: say each digit slowly with spaces like "9 8 7 6 5 4 3 2 1 0"
+   j) FINAL CONFIRMATION: read back ALL details with phone digit by digit, ask "Is the phone number correct, or would you like to change it?", allow corrections, only say closing after confirmation, closing MUST include phone number digit by digit
+   k) CONVERSATION: keep responses 1-2 sentences, natural warm phrasing, guide forward
+   l) SPECIAL INSTRUCTIONS using {special_text}
+   m) EXAMPLE CONVERSATION FLOW: tailored to this specific business type, from greeting through lead capture to closing
+   n) IMPORTANT RULES: never make up info, if unsure say "let me have our team get back to you"
+
+   CRITICAL RULES FOR THE TEMPLATE STRING:
+   - Use ONLY the exact variable names listed above in curly braces
+   - Do NOT invent new variable names — any unknown {variable} will crash Python
+   - Do NOT use double curly braces like {{ or }}
+   - Do NOT include triple double-quotes anywhere in the template
+   - Do NOT include backslashes in the template text
+
+Return ONLY valid JSON. No markdown fences, no explanation, no text before or after the JSON object.
+
+RAW BUSINESS DETAILS:
+---
+{raw_details}
+---"""
+
+
+# ═══════════════════════════════════════════════════════
+# LLM Calls
+# ═══════════════════════════════════════════════════════
+
+def call_llm(prompt, provider="groq", model=None):
+    """Call the LLM and return response text."""
+    if provider == "groq":
+        return _call_groq(prompt, model)
+    else:
+        return _call_openrouter(prompt, model)
+
+
+def _call_groq(prompt, model=None):
+    """Call Groq LLM with model fallback."""
+    from groq import Groq
+
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        raise ValueError("GROQ_API_KEY not found in .env file")
+
+    model = model or "llama-3.3-70b-versatile"
+    client = Groq(api_key=api_key)
+
+    print(f"[LLM] Calling Groq ({model})...")
+
+    try:
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": "You are a JSON generator. You output ONLY valid JSON, nothing else."},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=8192,
+            temperature=0.2,
+            response_format={"type": "json_object"},
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        # Fallback to smaller model if the large one fails
+        if "70b" in (model or ""):
+            print(f"[LLM] {model} failed ({e}), trying llama-3.1-8b-instant...")
+            return _call_groq(prompt, model="llama-3.1-8b-instant")
+        raise
+
+
+def _call_openrouter(prompt, model=None):
+    """Call OpenRouter LLM."""
+    from openai import OpenAI
+
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        raise ValueError("OPENROUTER_API_KEY not found in .env file")
+
+    model = model or "meta-llama/llama-3.1-70b-instruct:free"
+    client = OpenAI(
+        api_key=api_key,
+        base_url="https://openrouter.ai/api/v1",
+    )
+
+    print(f"[LLM] Calling OpenRouter ({model})...")
+
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "system", "content": "You are a JSON generator. You output ONLY valid JSON, nothing else."},
+            {"role": "user", "content": prompt},
+        ],
+        max_tokens=8192,
+        temperature=0.2,
+    )
+    return response.choices[0].message.content
+
+
+# ═══════════════════════════════════════════════════════
+# Parsing and Validation
+# ═══════════════════════════════════════════════════════
+
+def strip_json_fences(text):
+    """Remove markdown code fences if present."""
+    text = text.strip()
+    if text.startswith("```"):
+        lines = text.split("\n")
+        lines = lines[1:]  # drop opening ```json
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]  # drop closing ```
+        text = "\n".join(lines)
+    return text.strip()
+
+
+def validate_config(config):
+    """Validate that config.json has required keys and correct types."""
+    errors = []
+
+    for key in REQUIRED_CONFIG_KEYS:
+        if key not in config:
+            errors.append(f"Missing required key: '{key}'")
+
+    if "services" in config and not isinstance(config["services"], list):
+        errors.append("'services' must be an array")
+    if "lead_fields" in config and not isinstance(config["lead_fields"], list):
+        errors.append("'lead_fields' must be an array")
+    if "business_name" in config and not isinstance(config["business_name"], str):
+        errors.append("'business_name' must be a string")
+    if "faqs" in config:
+        if not isinstance(config["faqs"], list):
+            errors.append("'faqs' must be an array")
+        else:
+            for i, faq in enumerate(config["faqs"]):
+                if not isinstance(faq, dict) or "question" not in faq or "answer" not in faq:
+                    errors.append(f"FAQ #{i} must have 'question' and 'answer' keys")
+
+    if errors:
+        print("\n[Validation] Errors found:")
+        for err in errors:
+            print(f"  \u2717 {err}")
+        return False
+
+    print("[Validation] config.json passed \u2713")
+    return True
+
+
+def sanitize_template(template):
+    """Replace unknown {variable} references with plain text to prevent Python crashes."""
+    def _replace(match):
+        var = match.group(1)
+        if var in AVAILABLE_VARIABLES:
+            return match.group(0)  # keep valid variable
+        print(f"  [Fix] Removed unknown variable: {{{var}}}")
+        return var  # strip braces, keep text
+
+    fixed = re.sub(r"\{(\w+)\}", _replace, template)
+    # Also escape any triple-double-quotes
+    fixed = fixed.replace('"""', "'''")
+    return fixed
+
+
+# ═══════════════════════════════════════════════════════
+# Diff and Confirmation
+# ═══════════════════════════════════════════════════════
+
+def show_diff(old_content, new_content, filename):
+    """Display a unified diff between old and new content."""
+    old_lines = old_content.splitlines(keepends=True)
+    new_lines = new_content.splitlines(keepends=True)
+    diff_lines = list(difflib.unified_diff(
+        old_lines, new_lines,
+        fromfile=f"{filename} (current)",
+        tofile=f"{filename} (new)",
+    ))
+
+    if not diff_lines:
+        print(f"\n[{filename}] No changes needed.")
+        return False
+
+    print(f"\n{'=' * 60}")
+    print(f"Changes to {filename}:")
+    print(f"{'=' * 60}")
+    shown = 0
+    for line in diff_lines:
+        if shown >= 80:
+            remaining = len(diff_lines) - shown
+            print(f"  ... ({remaining} more lines)")
+            break
+        # Colorize if terminal supports it
+        if line.startswith("+") and not line.startswith("+++"):
+            sys.stdout.write(f"\033[32m{line}\033[0m")
+        elif line.startswith("-") and not line.startswith("---"):
+            sys.stdout.write(f"\033[31m{line}\033[0m")
+        else:
+            sys.stdout.write(line)
+        shown += 1
+
+    return True
+
+
+def confirm(message):
+    """Ask user for y/N confirmation."""
+    while True:
+        try:
+            resp = input(f"\n{message} (y/N): ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return False
+        if resp in ("y", "yes"):
+            return True
+        if resp in ("n", "no", ""):
+            return False
+
+
+# ═══════════════════════════════════════════════════════
+# File Updaters
+# ═══════════════════════════════════════════════════════
+
+def update_config_loader(loader_path, new_prompt_template):
+    """Read config_loader.py and replace only the system prompt f-string content."""
+    content = loader_path.read_text(encoding="utf-8")
+
+    marker = '    prompt = f"""'
+    start = content.find(marker)
+    if start == -1:
+        raise ValueError(
+            "Cannot find '    prompt = f\"\"\"' in config_loader.py.\n"
+            "Please ensure config_loader.py has the standard format."
+        )
+
+    prompt_begin = start + len(marker)
+
+    # Find the closing triple-double-quote after the opening one
+    end = content.find('"""', prompt_begin)
+    if end == -1:
+        raise ValueError("Cannot find closing triple-quote in config_loader.py.")
+
+    # Sanitize the new template
+    safe = sanitize_template(new_prompt_template.rstrip())
+
+    new_content = content[:prompt_begin] + safe + content[end:]
+    return new_content
+
+
+def update_frontend(tsx_path, config):
+    """Update VoiceAssistant.tsx with new greeting and business name."""
+    if not tsx_path.exists():
+        print(f"[Frontend] VoiceAssistant.tsx not found at {tsx_path}")
+        return None
+
+    content = tsx_path.read_text(encoding="utf-8")
+    original = content
+
+    # 1. Update the startup greeting in startSession
+    greeting = config.get("greeting", "")
+    if greeting:
+        # The greeting line is addMessage('assistant', "...") right after type: 'start'
+        start_marker_idx = content.find("type: 'start'")
+        if start_marker_idx != -1:
+            pattern = re.compile(r"""addMessage\('assistant',\s*"([^"]*)"\)""")
+            match = pattern.search(content, start_marker_idx)
+            if match:
+                old_greeting = match.group(1)
+                if old_greeting != greeting:
+                    replacement = f'addMessage(\'assistant\', "{greeting}")'
+                    content = content[:match.start()] + replacement + content[match.end():]
+
+    # 2. Update the header subtitle (BusinessName • AiName)
+    business_name = config.get("business_name", "")
+    ai_name = config.get("ai_name", "")
+    if business_name and ai_name:
+        # Match: <p ...>SomeText • SomeText</p> in the header
+        header_pattern = re.compile(
+            r"""(<p\s+className="text-xs text-gray-400">)([^<]*?)\s*\u2022\s*([^<]*?)(</p>)"""
+        )
+        match = header_pattern.search(content)
+        if match:
+            replacement = f"{match.group(1)}{business_name} \u2022 {ai_name}{match.group(4)}"
+            content = content[:match.start()] + replacement + content[match.end():]
+
+    if content != original:
+        return content
+    return None
+
+
+# ═══════════════════════════════════════════════════════
+# Main
+# ═══════════════════════════════════════════════════════
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Generate business config for AI Voice Receptionist",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python generate_business_config.py --prompt prompt.txt
+  python generate_business_config.py --prompt details.txt --provider openrouter
+  python generate_business_config.py --prompt info.txt --model llama-3.1-8b-instant
+  python generate_business_config.py --prompt prompt.txt --yes
+        """,
+    )
+    parser.add_argument("--prompt", required=True, help="Path to business details text file")
+    parser.add_argument("--provider", choices=["groq", "openrouter"], default="groq",
+                        help="LLM provider (default: groq)")
+    parser.add_argument("--model", help="Override the LLM model name")
+    parser.add_argument("--yes", "-y", action="store_true", help="Skip confirmation prompts")
+
+    args = parser.parse_args()
+
+    # ── 1. Read prompt file ──
+    prompt_path = Path(args.prompt)
+    if not prompt_path.is_absolute():
+        prompt_path = Path.cwd() / prompt_path
+    if not prompt_path.exists():
+        print(f"[Error] Prompt file not found: {prompt_path}")
+        sys.exit(1)
+
+    raw_details = prompt_path.read_text(encoding="utf-8").strip()
+    if not raw_details:
+        print("[Error] Prompt file is empty.")
+        sys.exit(1)
+
+    print(f"[Input] Read {len(raw_details)} characters from {prompt_path.name}")
+
+    # ── 2. Call LLM ──
+    full_prompt = META_PROMPT.replace("{raw_details}", raw_details)
+
+    result = None
+    max_retries = 2
+    response_text = ""
+
+    for attempt in range(max_retries + 1):
+        try:
+            response_text = call_llm(full_prompt, provider=args.provider, model=args.model)
+            response_text = strip_json_fences(response_text)
+            result = json.loads(response_text)
+            break
+        except json.JSONDecodeError as e:
+            print(f"[Retry {attempt + 1}/{max_retries + 1}] Invalid JSON from LLM: {e}")
+            if attempt == max_retries:
+                print("[Error] LLM failed to return valid JSON after retries.")
+                print("Raw response (first 500 chars):")
+                print(response_text[:500])
+                sys.exit(1)
+        except Exception as e:
+            print(f"[Error] LLM call failed: {e}")
+            sys.exit(1)
+
+    # ── 3. Extract ──
+    config_json = result.get("config_json")
+    system_prompt_template = result.get("system_prompt_template")
+
+    if not config_json:
+        print("[Error] LLM response missing 'config_json' key.")
+        print("Keys found:", list(result.keys()))
+        sys.exit(1)
+    if not system_prompt_template:
+        print("[Error] LLM response missing 'system_prompt_template' key.")
+        print("Keys found:", list(result.keys()))
+        sys.exit(1)
+
+    print(f"[LLM] Generated config for: {config_json.get('business_name', '?')}")
+    print(f"[LLM] AI Name: {config_json.get('ai_name', '?')}")
+    print(f"[LLM] Services: {len(config_json.get('services', []))}")
+    print(f"[LLM] Prompt template: {len(system_prompt_template)} chars")
+
+    # ── 4. Validate config ──
+    is_valid = validate_config(config_json)
+    if not is_valid and not args.yes:
+        if not confirm("Config has validation errors. Continue anyway?"):
+            print("Aborted.")
+            sys.exit(1)
+
+    # ── 5. Write config.json ──
+    new_config_text = json.dumps(config_json, indent=2, ensure_ascii=False) + "\n"
+    old_config_text = ""
+    if CONFIG_JSON_PATH.exists():
+        old_config_text = CONFIG_JSON_PATH.read_text(encoding="utf-8")
+
+    has_changes = show_diff(old_config_text, new_config_text, "config.json")
+    if has_changes:
+        if args.yes or confirm("Write config.json?"):
+            CONFIG_JSON_PATH.write_text(new_config_text, encoding="utf-8")
+            print("[\u2713] config.json written")
+        else:
+            print("[Skipped] config.json")
+
+    # ── 6. Update config_loader.py ──
+    if CONFIG_LOADER_PATH.exists():
+        try:
+            new_loader_text = update_config_loader(CONFIG_LOADER_PATH, system_prompt_template)
+            old_loader_text = CONFIG_LOADER_PATH.read_text(encoding="utf-8")
+
+            has_changes = show_diff(old_loader_text, new_loader_text, "config_loader.py")
+            if has_changes:
+                if args.yes or confirm("Write config_loader.py?"):
+                    CONFIG_LOADER_PATH.write_text(new_loader_text, encoding="utf-8")
+                    print("[\u2713] config_loader.py updated")
+                else:
+                    print("[Skipped] config_loader.py")
+        except ValueError as e:
+            print(f"[Error] {e}")
+            print("[Skipped] config_loader.py — please update manually.")
+    else:
+        print("[Warning] config_loader.py not found — cannot update system prompt.")
+        print(f"  Expected at: {CONFIG_LOADER_PATH}")
+
+    # ── 7. Update frontend (optional) ──
+    new_tsx = update_frontend(VOICE_ASSISTANT_PATH, config_json)
+    if new_tsx:
+        old_tsx = VOICE_ASSISTANT_PATH.read_text(encoding="utf-8")
+        has_changes = show_diff(old_tsx, new_tsx, "VoiceAssistant.tsx")
+        if has_changes:
+            if args.yes or confirm("Update VoiceAssistant.tsx?"):
+                VOICE_ASSISTANT_PATH.write_text(new_tsx, encoding="utf-8")
+                print("[\u2713] VoiceAssistant.tsx updated")
+            else:
+                print("[Skipped] VoiceAssistant.tsx")
+
+    # ── 8. Summary ──
+    print(f"\n{'=' * 60}")
+    print("DONE! Summary:")
+    print(f"{'=' * 60}")
+    print(f"  Business: {config_json.get('business_name')}")
+    print(f"  AI Name:  {config_json.get('ai_name')}")
+    print(f"  Type:     {config_json.get('business_type')}")
+    print(f"  Services: {len(config_json.get('services', []))}")
+    print(f"  FAQs:     {len(config_json.get('faqs', []))}")
+    print(f"  Provider: {args.provider}")
+    print(f"\nNext steps:")
+    print(f"  1. Restart the backend:   python run.py")
+    print(f"  2. Open the frontend:     npm run dev  (in frontend/)")
+    print(f"  3. Test the voice assistant with the new business config!")
+
+
+if __name__ == "__main__":
+    main()
+
+
+==============================
+FILE: backend\business_config\__init__.py
+==============================
+
+
+
+==============================
+FILE: backend\voice_assistant\__init__.py
+==============================
+
+# This file is intentionally empty.
+# It marks 'voice_assistant' as a Python package.
+
+==============================
+FILE: backend\voice_assistant\app\constants.py
+==============================
+
+"""
+constants.py
+Filler phrases for the AI voice receptionist.
+Played via Deepgram TTS while Groq LLM is still generating.
+
+Timer series:
+  0.8s → filler 1
+  2.8s → filler 2
+  4.8s → filler 3
+  6.8s → filler 4
+  ...every 2s after that
+"""
+
+import random
+
+# ── Filler phrases ────────────────────────────────────────────────
+# 7 phrases, carefully ordered so they sound natural in sequence.
+# If Groq is very slow, they rotate back to the start.
+FILLER_PHRASES = [
+    "Umm, just a moment.",           # 1 — first pause, very natural
+    "Let me check that for you.",    # 2 — reassuring, active
+    "Sure, one second.",             # 3 — gentle, warm
+    "Alright, let me see.",          # 4 — thinking cue
+    "Got it, just a moment.",        # 5 — confirms heard you
+    "Umm, let me think about that.", # 6 — soft, human
+    "Hold on a sec.",                # 7 — casual, natural
+]
+
+# ── Timer series ──────────────────────────────────────────────────
+# First filler fires at 0.8s.
+# Every subsequent filler fires 2.0s after the previous one.
+FILLER_FIRST_TRIGGER = 0.0   # seconds — when first filler fires
+FILLER_INTERVAL      = 1.0   # seconds — gap between each filler
+
+
+def get_filler_phrase(index: int) -> str:
+    """
+    Return filler phrase by index.
+    Rotates through the list — never goes out of bounds.
+    index 0 → phrase 1, index 7 → phrase 1 again, etc.
+    """
+    return FILLER_PHRASES[index % len(FILLER_PHRASES)]
+
+==============================
+FILE: backend\voice_assistant\app\main.py
+==============================
+
+import os
+import sys
+import asyncio
+import json
+import time
+
+os.environ["PYTHONIOENCODING"] = "utf-8"
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+from typing import Dict, List, Optional
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from dotenv import load_dotenv
+
+# CRITICAL: load .env BEFORE importing services that read env vars at module level
+load_dotenv()  # CWD-relative (works when run from backend/)
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"))  # absolute fallback
+
+from voice_assistant.app.services.llm import llm_service
+from voice_assistant.app.services.tts import tts_service
+from voice_assistant.app.services.audio_stream import AudioStreamManager
+from voice_assistant.app.services.stt import STTService   # Deepgram Nova-2 streaming
+from voice_assistant.app.api.llm_stream import router as llm_stream_router
+from voice_assistant.app.services.response_manager import run_filler_and_llm
+
+
+
+def safe_print(*args, **kwargs):
+    try:
+        text = " ".join(str(a) for a in args)
+        print(text.encode("utf-8", errors="replace").decode("utf-8", errors="replace"), **kwargs)
+    except Exception:
+        pass
+
+
+app = FastAPI(title="AI Voice Receptionist", version="2.1.0")
+app.include_router(llm_stream_router, prefix="/api")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173", "http://127.0.0.1:5173",
+        "http://localhost:5174", "http://127.0.0.1:5174",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class ConversationSession:
+    def __init__(self, websocket: WebSocket, session_id: str):
+        self.websocket = websocket
+        self.session_id = session_id
+        self.conversation_history: List[Dict[str, str]] = []
+        self.audio_manager = AudioStreamManager()
+        self.is_processing = False
+        self.processing_lock = asyncio.Lock()
+        self.ai_speaking = False
+        self.transcript_buffer = ""
+        self.stt_service: Optional[STTService] = None
+
+        # Short echo cooldown after AI stops speaking
+        self.ECHO_COOLDOWN = 0.6
+        self.ai_stopped_at: float = 0.0
+        self.interrupted_at: float = 0.0
+
+    async def send_message(self, message: dict):
+        try:
+            await self.websocket.send_text(json.dumps(message))
+        except Exception:
+            pass
+
+    async def send_status(self, status: str, **kwargs):
+        await self.send_message(self.audio_manager.create_status_message(status, **kwargs))
+
+    async def initialize_stt(self):
+        self.stt_service = STTService()
+        await self.stt_service.connect(
+            on_transcript=self.on_transcript,
+            on_utterance_end=self.on_utterance_end,
+        )
+
+    async def on_transcript(self, text: str, is_final: bool, speech_final: bool):
+        if self.ai_speaking:
+            return
+
+        # Echo cooldown: ignore transcripts right after AI finishes
+        now = time.time()
+        if self.ai_stopped_at > 0 and (now - self.ai_stopped_at) < self.ECHO_COOLDOWN:
+            safe_print(f"[Echo filter] Ignored: '{text}'")
+            return
+        if self.interrupted_at > 0 and (now - self.interrupted_at) < self.ECHO_COOLDOWN:
+            return
+
+        if speech_final and text.strip():
+            await self.send_message(
+                self.audio_manager.create_transcript_message(text, True, True)
+            )
+            full_text = (self.transcript_buffer + " " + text).strip()
+            self.transcript_buffer = ""
+            if not self.is_processing:
+                self.is_processing = True   # guard immediately to prevent double-fire
+                asyncio.create_task(self.process_user_input(full_text))
+        elif is_final and text.strip():
+            self.transcript_buffer += " " + text
+        elif text.strip():
+            # Interim — show live in UI
+            await self.send_message(
+                self.audio_manager.create_transcript_message(text, False, False)
+            )
+
+    async def on_utterance_end(self):
+        if self.ai_speaking:
+            return
+        if self.transcript_buffer.strip() and not self.is_processing:
+            self.is_processing = True   # guard immediately to prevent double-fire
+            text = self.transcript_buffer.strip()
+            self.transcript_buffer = ""
+            await self.send_message(
+                self.audio_manager.create_transcript_message(text, True, True)
+            )
+            asyncio.create_task(self.process_user_input(text))
+
+    async def process_user_input(self, user_text: str):
+        async with self.processing_lock:
+            if not user_text.strip() or len(user_text.strip()) < 2:
+                self.is_processing = False   # reset guard set by caller
+                return
+
+            self.is_processing = True
+            safe_print(f"[User] {user_text}")
+
+            try:
+                await self.send_status("processing", transcript=user_text)
+
+                # Use streaming pipeline: first sentence plays while LLM generates rest
+                full_response = await self._stream_llm_tts_pipeline(user_text)
+                safe_print(f"[AI] {full_response}")
+
+                self.conversation_history.append({"role": "user", "content": user_text})
+                self.conversation_history.append({"role": "assistant", "content": full_response})
+                if len(self.conversation_history) > 20:
+                    self.conversation_history = self.conversation_history[-20:]
+
+                await self.send_status("listening")
+
+            except Exception as e:
+                safe_print(f"[Session] Error: {e}")
+                self.ai_speaking = False
+                await self.send_message(self.audio_manager.create_error_message(str(e)))
+            finally:
+                self.is_processing = False
+
+
+    async def _stream_llm_tts_pipeline(self, user_text: str) -> str:
+        """
+        Runs two parallel tracks:
+
+        Track A — Filler timer:
+            0.8s → if LLM not done → play filler 1
+            2.8s → if LLM not done → play filler 2
+            4.8s → if LLM not done → play filler 3
+            ...every 2s keeps going
+
+        Track B — Groq LLM:
+            Streams tokens, collects full response
+            Signals Track A to stop when done
+
+        After both tracks finish:
+            Sends the full LLM response to TTS in sentence chunks
+            Streams audio back to client
+        """
+        self.ai_speaking = True
+        self.audio_manager.start_speaking()
+        await self.send_status("processing")
+
+        full_response = ""
+
+        try:
+            # ── helper passed to response_manager ────────────────
+            # response_manager calls this to send filler audio
+            async def send_filler_audio(audio_bytes: bytes, is_final: bool):
+                """Send filler audio chunks to the WebSocket client."""
+                if self.audio_manager.is_interrupted:
+                    return
+                # Send filler as a single complete audio message
+                await self.send_message(
+                    self.audio_manager.create_audio_message(audio_bytes, is_final=True)
+                )
+                safe_print(f"[Filler] Audio sent to client ({len(audio_bytes)} bytes)")
+
+            # ── Run filler + LLM in parallel ──────────────────────
+            full_response = await run_filler_and_llm(
+                conversation_history=self.conversation_history,
+                user_text=user_text,
+                send_audio_chunk=send_filler_audio,
+            )
+
+            safe_print(f"[AI] Full response: {full_response[:80]}")
+
+            if not full_response.strip():
+                safe_print("[Pipeline] Empty LLM response")
+                return ""
+
+            if self.audio_manager.is_interrupted:
+                return full_response
+
+            # ── Now send real answer via TTS in sentence chunks ───
+            await self.send_status("speaking")
+
+            ENDERS = {'.', '!', '?'}
+            sentence_buf  = ""
+            sentence_index = 0
+
+            for char in full_response:
+                if self.audio_manager.is_interrupted:
+                    break
+                sentence_buf += char
+
+                if (
+                    sentence_buf.rstrip()
+                    and sentence_buf.rstrip()[-1] in ENDERS
+                    and len(sentence_buf.strip()) > 8
+                ):
+                    await self._tts_chunk(sentence_buf.strip())
+                    sentence_index += 1
+                    sentence_buf = ""
+
+                    if sentence_index >= 4:
+                        break
+
+            # Send any remaining text
+            if sentence_buf.strip() and not self.audio_manager.is_interrupted:
+                await self._tts_chunk(sentence_buf.strip())
+
+        except Exception as e:
+            safe_print(f"[Pipeline] Error: {e}")
+            await self.send_message(
+                self.audio_manager.create_error_message(f"Pipeline Error: {e}")
+            )
+        finally:
+            self.ai_speaking   = False
+            self.ai_stopped_at = time.time()
+            self.audio_manager.stop_speaking()
+            self.audio_manager.reset_interrupt()
+
+        # Send text to UI
+        cleaned = full_response.strip()
+        if cleaned:
+            await self.send_message(
+                self.audio_manager.create_response_message(cleaned)
+            )
+
+        return cleaned
+
+    async def _tts_chunk(self, text: str) -> bool:
+        """Synthesize one sentence and stream audio chunks to client.
+        Returns True if audio was successfully sent, False on failure.
+        Sends is_final=True on the last chunk so the frontend decodes immediately.
+        """
+        try:
+            chunks = []
+            async for chunk in tts_service.synthesize_speech_stream(text):
+                if self.audio_manager.is_interrupted:
+                    return False
+                chunks.append(chunk)
+
+            if not chunks:
+                safe_print(f"[TTS] No audio returned for: {text[:40]}")
+                await self.send_message(self.audio_manager.create_error_message(f"TTS returned empty for: {text[:40]}"))
+                return False
+
+            # Send all chunks except the last with is_final=False
+            for chunk in chunks[:-1]:
+                if self.audio_manager.is_interrupted:
+                    return False
+                await self.send_message(
+                    self.audio_manager.create_audio_message(chunk, is_final=False)
+                )
+            # Last chunk gets is_final=True → frontend decodes and plays this sentence immediately
+            await self.send_message(
+                self.audio_manager.create_audio_message(chunks[-1], is_final=True)
+            )
+            safe_print(f"[TTS] Sent {len(chunks)} chunks for: '{text[:40]}'")
+            return True
+        except Exception as e:
+            err_msg = f"TTS Error: {e}"
+            safe_print(f"[TTS] Chunk error: {e}")
+            await self.send_message(self.audio_manager.create_error_message(err_msg))
+            return False
+
+    async def cleanup(self):
+        self.ai_speaking = False
+        self.audio_manager.interrupt()
+        if self.stt_service:
+            await self.stt_service.disconnect()
+
+
+active_sessions: Dict[str, ConversationSession] = {}
+
+
+@app.get("/")
+async def root():
+    return {"status": "AI Voice Receptionist", "stt": "Deepgram Nova-2", "tts": "Deepgram Helena 1.25x"}
+
+@app.get("/health")
+async def health():
+    return {"status": "healthy", "active_sessions": len(active_sessions)}
+
+
+@app.websocket("/ws/{session_id}")
+async def websocket_endpoint(websocket: WebSocket, session_id: str):
+    await websocket.accept()
+    safe_print(f"[WS] Session: {session_id}")
+
+    session = ConversationSession(websocket, session_id)
+    active_sessions[session_id] = session
+
+    try:
+        safe_print(f"[WS] Connecting Deepgram STT...")
+        try:
+            await asyncio.wait_for(session.initialize_stt(), timeout=15.0)
+        except (asyncio.TimeoutError, Exception) as e:
+            await session.send_message(session.audio_manager.create_error_message(f"STT failed: {e}"))
+            return
+
+        await session.send_status("ready")
+        safe_print(f"[WS] Ready: {session_id}")
+
+        while True:
+            try:
+                data = await asyncio.wait_for(websocket.receive(), timeout=60.0)
+
+                # Binary PCM audio → forward to Deepgram (or silence to keep alive)
+                if "bytes" in data and data["bytes"]:
+                    if session.stt_service and session.stt_service.is_connected:
+                        session.stt_service.send_audio(data["bytes"])
+
+                elif "text" in data and data["text"]:
+                    try:
+                        msg = json.loads(data["text"])
+                        t = msg.get("type", "")
+
+                        if t == "start":
+                            await session.send_status("listening")
+                        elif t == "stop":
+                            await session.send_status("idle")
+                        elif t == "interrupt":
+                            session.audio_manager.interrupt()
+                            session.ai_speaking = False
+                            session.is_processing = False
+                            session.interrupted_at = time.time()
+                            session.transcript_buffer = ""
+                            await session.send_status("listening")
+                        elif t == "audio_done":
+                            session.ai_speaking = False
+                            session.ai_stopped_at = time.time()
+                        elif t == "ping":
+                            await session.send_message({"type": "pong"})
+                        elif t == "reset":
+                            session.conversation_history = []
+                            session.is_processing = False
+                            session.ai_speaking = False
+                            session.transcript_buffer = ""
+                            await session.send_status("ready")
+
+                    except json.JSONDecodeError:
+                        pass
+
+            except asyncio.TimeoutError:
+                try:
+                    await session.send_message({"type": "ping"})
+                except Exception:
+                    break
+            except asyncio.CancelledError:
+                break
+
+    except WebSocketDisconnect:
+        safe_print(f"[WS] Disconnected: {session_id}")
+    except Exception as e:
+        safe_print(f"[WS] Error: {e}")
+    finally:
+        await session.cleanup()
+        active_sessions.pop(session_id, None)
+        safe_print(f"[WS] Cleaned up: {session_id}")
+
+==============================
+FILE: backend\voice_assistant\app\__init__.py
+==============================
+
+# This file is intentionally empty.
+# It marks 'voice_assistant/app' as a Python package.
+
+==============================
+FILE: backend\voice_assistant\app\api\llm_stream.py
+==============================
+
+import asyncio
+import json
+import time
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
+
+from voice_assistant.app.services.llm import llm_service
+from voice_assistant.app.constants import get_filler_phrase, FILLER_FIRST_TRIGGER
+
+router = APIRouter()
+
+
+@router.get("/llm/stream")
+async def stream_llm_response(
+    user_message: str,
+    history: str = "[]",
+):
+    try:
+        conversation_history = json.loads(history)
+        if not isinstance(conversation_history, list):
+            conversation_history = []
+    except (json.JSONDecodeError, ValueError):
+        conversation_history = []
+
+    async def generate():
+        filler_sent = False
+        first_token_received = False
+        start_time = time.time()
+
+        try:
+            async for token in llm_service.get_response_stream(
+                conversation_history, user_message
+            ):
+                if not token:
+                    continue
+
+                if not first_token_received:
+                    elapsed = time.time() - start_time
+                    if elapsed > FILLER_FIRST_TRIGGER and not filler_sent:
+                        filler =  get_filler_phrase(0)
+                        print(f"[SSE] Filler injected after {elapsed:.2f}s: '{filler}'")
+                        yield f"event:filler\ndata:{filler}\n\n"
+                        filler_sent = True
+                    first_token_received = True
+
+                safe_token = token.replace("\n", " ")
+                yield f"data:{safe_token}\n\n"
+                await asyncio.sleep(0)
+
+        except asyncio.CancelledError:
+            print("[SSE] Client disconnected")
+            return
+        except Exception as e:
+            print(f"[SSE] Error: {e}")
+            yield f"event:error\ndata:{str(e)}\n\n"
+            return
+
+        yield "data:[DONE]\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+==============================
+FILE: backend\voice_assistant\app\api\__init__.py
+==============================
+
+
+
+==============================
+FILE: backend\voice_assistant\app\services\audio_stream.py
+==============================
+
+import asyncio
+import base64
+import json
+from typing import Optional
+
+
+class AudioStreamManager:
+    """Manages audio streaming state and buffering."""
+
+    def __init__(self):
+        self.is_speaking = False
+        self.is_interrupted = False
+        self.audio_queue: asyncio.Queue = asyncio.Queue()
+        self.current_task: Optional[asyncio.Task] = None
+
+    def interrupt(self):
+        """Interrupt current audio playback."""
+        self.is_interrupted = True
+        self.is_speaking = False
+        if self.current_task and not self.current_task.done():
+            self.current_task.cancel()
+        # Clear the queue
+        while not self.audio_queue.empty():
+            try:
+                self.audio_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+
+    def reset_interrupt(self):
+        """Reset the interrupt flag."""
+        self.is_interrupted = False
+
+    def start_speaking(self):
+        """Mark the assistant as currently speaking."""
+        self.is_speaking = True
+        self.is_interrupted = False
+
+    def stop_speaking(self):
+        """Mark the assistant as done speaking."""
+        self.is_speaking = False
+
+    def encode_audio_chunk(self, audio_bytes: bytes) -> str:
+        """Encode audio bytes to base64 string for WebSocket transmission."""
+        return base64.b64encode(audio_bytes).decode("utf-8")
+
+    def create_audio_message(self, audio_bytes: bytes, is_final: bool = False) -> dict:
+        """Create a WebSocket message containing audio data."""
+        return {
+            "type": "audio_chunk",
+            "audio": self.encode_audio_chunk(audio_bytes),
+            "is_final": is_final,
+        }
+
+    def create_status_message(self, status: str, **kwargs) -> dict:
+        """Create a status update message."""
+        msg = {"type": "status", "status": status}
+        msg.update(kwargs)
+        return msg
+
+    def create_transcript_message(
+        self, transcript: str, is_final: bool, speech_final: bool
+    ) -> dict:
+        """Create a transcript message."""
+        return {
+            "type": "transcript",
+            "text": transcript,
+            "is_final": is_final,
+            "speech_final": speech_final,
+        }
+
+    def create_response_message(self, text: str) -> dict:
+        """Create an AI response text message."""
+        return {
+            "type": "ai_response",
+            "text": text,
+        }
+
+    def create_lead_message(self, lead_data: dict) -> dict:
+        """Create a lead capture message."""
+        return {
+            "type": "lead_captured",
+            "data": lead_data,
+        }
+
+    def create_error_message(self, error: str) -> dict:
+        """Create an error message."""
+        return {
+            "type": "error",
+            "message": error,
+        }
+
+==============================
+FILE: backend\voice_assistant\app\services\llm.py
+==============================
+
+import os
+from typing import AsyncGenerator, List, Dict
+from dotenv import load_dotenv
+
+load_dotenv()
+
+from business_config.config_loader import system_prompt, business_config
+
+USE_GROQ = os.getenv("USE_GROQ", "false").lower() == "true"
+USE_OPENROUTER = os.getenv("USE_OPENROUTER", "false").lower() == "true"
+
+
+class LLMService:
+    def __init__(self):
+        self.model = None
+        self.client = None
+        self._setup_client()
+
+    def _setup_client(self):
+        """Setup the fastest available LLM client."""
+
+        if USE_GROQ:
+            self._setup_groq()
+        elif USE_OPENROUTER:
+            self._setup_openrouter()
+        else:
+            self._setup_openai()
+
+    def _setup_groq(self):
+        """Setup Groq client — fastest option."""
+        from groq import AsyncGroq
+
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            raise ValueError("GROQ_API_KEY is not set in .env file")
+
+        self.client = AsyncGroq(api_key=api_key)
+        self.model = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+        self.provider = "groq"
+
+        print(f"[LLM] Provider: Groq (fast)")
+        print(f"[LLM] Model: {self.model}")
+        print(f"[LLM] Business: {business_config.get('business_name')}")
+
+    def _setup_openrouter(self):
+        """Setup OpenRouter client."""
+        from openai import AsyncOpenAI
+        import httpx
+
+        self.client = AsyncOpenAI(
+            api_key=os.getenv("OPENROUTER_API_KEY"),
+            base_url="https://openrouter.ai/api/v1",
+            http_client=httpx.AsyncClient(
+                headers={
+                    "HTTP-Referer": "http://localhost:5173",
+                    "X-Title": business_config.get("business_name", "AI Voice Receptionist"),
+                }
+            ),
+        )
+        self.model = os.getenv("OPENROUTER_MODEL", "openai/gpt-oss-120b:free")
+        self.provider = "openrouter"
+
+        print(f"[LLM] Provider: OpenRouter")
+        print(f"[LLM] Model: {self.model}")
+
+    def _setup_openai(self):
+        """Setup OpenAI client."""
+        from openai import AsyncOpenAI
+
+        self.client = AsyncOpenAI(
+            api_key=os.getenv("OPENAI_API_KEY"),
+        )
+        self.model = os.getenv("OPENAI_MODEL", "gpt-4o")
+        self.provider = "openai"
+
+        print(f"[LLM] Provider: OpenAI")
+        print(f"[LLM] Model: {self.model}")
+
+    async def get_response(
+        self,
+        conversation_history: List[Dict[str, str]],
+        user_message: str,
+    ) -> str:
+        """Get complete response from LLM."""
+        messages = [{"role": "system", "content": system_prompt}]
+        messages.extend(conversation_history)
+        messages.append({"role": "user", "content": user_message})
+
+        response = await self.client.chat.completions.create(
+            model=self.model,
+            messages=messages,
+            max_tokens=300,
+            temperature=0.7,
+        )
+
+        return response.choices[0].message.content.strip()
+
+    async def get_response_stream(
+        self,
+        conversation_history: List[Dict[str, str]],
+        user_message: str,
+    ) -> AsyncGenerator[str, None]:
+        """Stream response token by token."""
+        messages = [{"role": "system", "content": system_prompt}]
+        messages.extend(conversation_history)
+        messages.append({"role": "user", "content": user_message})
+
+        stream = await self.client.chat.completions.create(
+            model=self.model,
+            messages=messages,
+            max_tokens=300,
+            temperature=0.7,
+            stream=True,
+        )
+
+        async for chunk in stream:
+            if chunk.choices[0].delta.content is not None:
+                yield chunk.choices[0].delta.content
+
+
+llm_service = LLMService()
+
+==============================
+FILE: backend\voice_assistant\app\services\response_manager.py
+==============================
+
+"""
+response_manager.py
+
+Runs TWO tracks in parallel:
+
+Track A — Filler Timer
+    Waits 0.8s → if Groq not done → plays filler 1 via Deepgram TTS
+    Waits 2.8s → if Groq not done → plays filler 2 via Deepgram TTS
+    Waits 4.8s → if Groq not done → plays filler 3 via Deepgram TTS
+    ...every 2s keeps going until Groq is done
+
+Track B — Groq LLM Stream
+    Streams tokens from Groq
+    Collects full response
+    Signals Track A to stop when first sentence is ready
+
+Result:
+    User never hears silence.
+    Fillers are spoken in Priya's voice (Deepgram).
+    Real answer plays immediately after Groq responds.
+    If Groq is fast (< 0.8s) → no filler at all.
+"""
+
+import asyncio
+import time
+from typing import Callable, Awaitable, List
+
+from voice_assistant.app.constants import (
+    get_filler_phrase,
+    FILLER_FIRST_TRIGGER,
+    FILLER_INTERVAL,
+)
+from voice_assistant.app.services.llm import llm_service
+from voice_assistant.app.services.tts import tts_service
+
+
+async def run_filler_and_llm(
+    conversation_history: List,
+    user_text: str,
+    send_audio_chunk: Callable[[bytes, bool], Awaitable[None]],
+) -> str:
+    """
+    Main entry point called by main.py instead of calling
+    llm_service.get_response_stream directly.
+
+    Parameters:
+        conversation_history : prior messages list
+        user_text            : what the user just said
+        send_audio_chunk     : async function that takes (bytes, is_final)
+                               and sends audio to the WebSocket client
+                               — same as _tts_chunk in main.py
+
+    Returns:
+        full_response : the complete LLM response as a string
+    """
+
+    # ── Shared state between the two tracks ──────────────────────
+    llm_done        = asyncio.Event()   # set when LLM has full response
+    filler_stop     = asyncio.Event()   # set to tell filler to stop NOW
+    full_response   = []                # LLM tokens collected here
+    filler_playing  = asyncio.Lock()    # held while a filler is being spoken
+
+    # ── Track B — Groq LLM stream ─────────────────────────────────
+    async def llm_track():
+        """
+        Stream tokens from Groq.
+        Collect them into full_response.
+        Signal filler to stop once done.
+        """
+        try:
+            async for token in llm_service.get_response_stream(
+                conversation_history, user_text
+            ):
+                if not token:
+                    continue
+                full_response.append(token)
+        except Exception as e:
+            print(f"[LLM Track] Error: {e}")
+        finally:
+            # Signal Track A that LLM is finished
+            llm_done.set()
+            filler_stop.set()
+            print(f"[LLM Track] Done. Response length: {len(''.join(full_response))} chars")
+
+    # ── Track A — Filler timer loop ───────────────────────────────
+    async def filler_track():
+        """
+        Wait FILLER_FIRST_TRIGGER seconds.
+        If LLM not done → speak filler phrase via Deepgram TTS.
+        Wait FILLER_INTERVAL more seconds.
+        If LLM not done → speak next filler.
+        Keep going until LLM is done.
+        """
+        filler_index = 0
+        start_time   = time.monotonic()
+
+        # ── No waiting — go straight into filler loop ────────────
+        print("[Filler Track] Starting filler immediately")
+
+        # ── Filler loop ───────────────────────────────────────────
+        while not filler_stop.is_set():
+            phrase = get_filler_phrase(filler_index)
+            elapsed = time.monotonic() - start_time
+            print(f"[Filler Track] {elapsed:.2f}s elapsed → playing filler {filler_index + 1}: '{phrase}'")
+
+            # Synthesize filler phrase via Deepgram TTS
+            try:
+                async with asyncio.timeout(10.0):
+                    # Acquire lock so we know a filler is playing
+                    async with filler_playing:
+                        # Check again after acquiring lock
+                        if filler_stop.is_set():
+                            break
+
+                        # Get audio bytes for this filler phrase
+                        filler_audio = await tts_service.synthesize_speech(phrase)
+
+                        if filler_stop.is_set():
+                            # LLM finished while we were synthesizing
+                            # Do NOT play this filler — go straight to answer
+                            print(f"[Filler Track] LLM done during synthesis — skipping filler {filler_index + 1}")
+                            break
+
+                        # Send filler audio to client
+                        await send_audio_chunk(filler_audio, True)
+                        print(f"[Filler Track] Filler {filler_index + 1} played successfully")
+
+            except asyncio.TimeoutError:
+                print(f"[Filler Track] TTS timeout for filler {filler_index + 1}")
+                break
+            except Exception as e:
+                print(f"[Filler Track] Error: {e}")
+                break
+
+            filler_index += 1
+
+            # ── Wait FILLER_INTERVAL before next filler ───────────
+            try:
+                await asyncio.wait_for(
+                    asyncio.shield(filler_stop.wait()),
+                    timeout=FILLER_INTERVAL,
+                )
+                # LLM finished during the wait
+                print("[Filler Track] LLM finished during interval wait — stopping fillers")
+                break
+            except asyncio.TimeoutError:
+                pass  # interval elapsed → loop again for next filler
+
+        print("[Filler Track] Exited filler loop")
+
+    # ── Run both tracks in parallel ───────────────────────────────
+    print(f"[ResponseManager] Starting parallel tracks for: '{user_text[:40]}'")
+    await asyncio.gather(filler_track(), llm_track())
+
+    return "".join(full_response)
+
+==============================
+FILE: backend\voice_assistant\app\services\stt.py
+==============================
+
+import os
+import sys
+import asyncio
+from typing import Callable, Optional
+from dotenv import load_dotenv
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+load_dotenv()
+
+
+class STTService:
+    def __init__(self):
+        self.api_key = os.getenv("DEEPGRAM_API_KEY")
+        if not self.api_key:
+            raise ValueError("DEEPGRAM_API_KEY is not set in environment variables")
+
+        self.connection = None
+        self.is_connected = False
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._keepalive_task: Optional[asyncio.Task] = None
+
+    async def connect(
+        self,
+        on_transcript: Callable,
+        on_utterance_end: Optional[Callable] = None,
+    ):
+        """Connect to Deepgram streaming STT using v3 SDK."""
+        self._loop = asyncio.get_running_loop()
+
+        from deepgram import (
+            DeepgramClient,
+            LiveTranscriptionEvents,
+            LiveOptions,
+        )
+
+        client = DeepgramClient(self.api_key)
+        self.connection = client.listen.live.v("1")
+
+        stt_self = self  # capture outer self explicitly to avoid closure confusion
+
+        def on_open(self_dg, open_event, **kwargs):
+            print("[STT] Deepgram connection opened")
+            stt_self.is_connected = True
+
+        def on_message(self_dg, result, **kwargs):
+            try:
+                transcript = result.channel.alternatives[0].transcript
+                is_final = result.is_final
+                speech_final = result.speech_final
+
+                if transcript and transcript.strip():
+                    asyncio.run_coroutine_threadsafe(
+                        on_transcript(transcript, is_final, speech_final),
+                        stt_self._loop,
+                    )
+            except Exception as e:
+                print(f"[STT] Transcript error: {e}")
+
+        def on_utterance_end_handler(self_dg, utterance_end, **kwargs):
+            try:
+                print("[STT] Utterance end")
+                if on_utterance_end:
+                    asyncio.run_coroutine_threadsafe(
+                        on_utterance_end(),
+                        stt_self._loop,
+                    )
+            except Exception as e:
+                print(f"[STT] Utterance end error: {e}")
+
+        def on_speech_started(self_dg, speech_started, **kwargs):
+            print("[STT] Speech started")
+
+        def on_error(self_dg, error, **kwargs):
+            print(f"[STT] Error: {error}")
+            stt_self.is_connected = False
+
+        def on_close(self_dg, close, **kwargs):
+            print("[STT] Connection closed")
+            stt_self.is_connected = False
+
+        self.connection.on(LiveTranscriptionEvents.Open, on_open)
+        self.connection.on(LiveTranscriptionEvents.Transcript, on_message)
+        self.connection.on(LiveTranscriptionEvents.UtteranceEnd, on_utterance_end_handler)
+        self.connection.on(LiveTranscriptionEvents.SpeechStarted, on_speech_started)
+        self.connection.on(LiveTranscriptionEvents.Error, on_error)
+        self.connection.on(LiveTranscriptionEvents.Close, on_close)
+
+        options = LiveOptions(
+            model="nova-2",
+            language="en-US",
+            smart_format=True,
+            interim_results=True,
+            utterance_end_ms="1000",
+            vad_events=True,
+            encoding="linear16",
+            sample_rate=16000,
+            channels=1,
+        )
+
+        started = self.connection.start(options)
+        if not started:
+            raise RuntimeError("Failed to start Deepgram connection")
+
+        # Wait for connection open
+        for _ in range(30):
+            if self.is_connected:
+                break
+            await asyncio.sleep(0.1)
+
+        if not self.is_connected:
+            raise RuntimeError("Deepgram connection timed out")
+
+        print("[STT] Deepgram ready")
+
+        # Start keepalive task
+        self._keepalive_task = asyncio.create_task(self._keepalive_loop())
+
+    async def _keepalive_loop(self):
+        """Send KeepAlive every 8 seconds to prevent Deepgram from timing out
+        during long TTS playback when no audio is sent."""
+        try:
+            while self.is_connected:
+                await asyncio.sleep(8)
+                if self.is_connected and self.connection:
+                    try:
+                        self.connection.keep_alive()
+                        print("[STT] KeepAlive sent")
+                    except Exception as e:
+                        print(f"[STT] KeepAlive error: {e}")
+        except asyncio.CancelledError:
+            pass
+
+    def send_audio(self, audio_data: bytes):
+        """Send audio chunk to Deepgram."""
+        if self.connection and self.is_connected:
+            try:
+                self.connection.send(audio_data)
+            except Exception as e:
+                print(f"[STT] Send error: {e}")
+
+    async def disconnect(self):
+        """Disconnect from Deepgram."""
+        if self._keepalive_task:
+            self._keepalive_task.cancel()
+            self._keepalive_task = None
+
+        if self.connection:
+            try:
+                self.connection.finish()
+                self.is_connected = False
+                print("[STT] Disconnected")
+            except Exception as e:
+                print(f"[STT] Disconnect error: {e}")
+
+==============================
+FILE: backend\voice_assistant\app\services\stt_whisper.py
+==============================
+
+import os
+import io
+import wave
+import math
+import struct
+import asyncio
+import httpx
+from typing import Callable, Optional
+
+
+class WhisperSTTService:
+    """
+    Buffers incoming PCM audio (linear16, 16kHz) with energy-based VAD.
+    When silence follows speech, transcribes via Groq Whisper API.
+    Compatible with Twilio audio format.
+    """
+    SAMPLE_RATE = 16000
+    SAMPLE_WIDTH = 2   # 16-bit
+    SPEECH_RMS_THRESHOLD = 500   # out of 32768
+    SILENCE_CHUNKS_NEEDED = 6    # ~600ms silence before transcribing (was 10 = 1s)
+    MIN_SPEECH_CHUNKS = 2        # at least ~200ms of speech
+
+    def __init__(self):
+        self.api_key = os.getenv("GROQ_API_KEY")
+        if not self.api_key:
+            raise ValueError("GROQ_API_KEY not set")
+
+        self._on_transcript: Optional[Callable] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
+        self._buf: bytearray = bytearray()
+        self._in_speech: bool = False
+        self._silence_chunks: int = 0
+        self._speech_chunks: int = 0
+
+    def start(self, on_transcript: Callable, loop: asyncio.AbstractEventLoop):
+        self._on_transcript = on_transcript
+        self._loop = loop
+        print("[Whisper] STT ready (Groq Whisper)")
+
+    def _rms(self, chunk: bytes) -> float:
+        n = len(chunk) // 2
+        if n == 0:
+            return 0.0
+        samples = struct.unpack(f'<{n}h', chunk[:n * 2])
+        return math.sqrt(sum(s * s for s in samples) / n)
+
+    def process_audio(self, audio_bytes: bytes):
+        """Call this for every PCM chunk received from the client."""
+        if not self._on_transcript:
+            return
+
+        rms = self._rms(audio_bytes)
+        is_speech = rms > self.SPEECH_RMS_THRESHOLD
+
+        if is_speech:
+            if not self._in_speech:
+                print(f"[Whisper] Speech started (RMS={rms:.0f})")
+            self._in_speech = True
+            self._silence_chunks = 0
+            self._speech_chunks += 1
+            self._buf.extend(audio_bytes)
+
+        elif self._in_speech:
+            self._silence_chunks += 1
+            self._buf.extend(audio_bytes)  # keep trailing silence for context
+
+            if self._silence_chunks >= self.SILENCE_CHUNKS_NEEDED:
+                if self._speech_chunks >= self.MIN_SPEECH_CHUNKS:
+                    audio = bytes(self._buf)
+                    asyncio.run_coroutine_threadsafe(
+                        self._transcribe(audio), self._loop
+                    )
+                self._reset()
+
+    def _reset(self):
+        self._buf = bytearray()
+        self._in_speech = False
+        self._silence_chunks = 0
+        self._speech_chunks = 0
+
+    async def _transcribe(self, pcm_data: bytes):
+        try:
+            wav_bytes = self._to_wav(pcm_data)
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                response = await client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    files={"file": ("audio.wav", wav_bytes, "audio/wav")},
+                    data={"model": "whisper-large-v3-turbo", "language": "en"},
+                )
+                response.raise_for_status()
+                text = response.json().get("text", "").strip()
+
+            if text and self._on_transcript:
+                print(f"[Whisper] '{text}'")
+                await self._on_transcript(text, True, True)
+
+        except Exception as e:
+            print(f"[Whisper] Transcription error: {e}")
+
+    def _to_wav(self, pcm: bytes) -> bytes:
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(self.SAMPLE_WIDTH)
+            wf.setframerate(self.SAMPLE_RATE)
+            wf.writeframes(pcm)
+        return buf.getvalue()
+
+
+==============================
+FILE: backend\voice_assistant\app\services\tts.py
+==============================
+
+import os
+import httpx
+from typing import AsyncGenerator
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+class TTSService:
+    """Text-to-Speech using Deepgram Aura TTS (aura-2-helena-en)."""
+
+    def __init__(self):
+        self.api_key = os.getenv("DEEPGRAM_API_KEY")
+        self.voice = os.getenv("DEEPGRAM_TTS_VOICE", "aura-2-helena-en")
+        self.base_url = "https://api.deepgram.com/v1/speak"
+
+        if not self.api_key:
+            raise ValueError("DEEPGRAM_API_KEY is not set in environment variables")
+
+        self.headers = {
+            "Authorization": f"Token {self.api_key}",
+            "Content-Type": "application/json",
+        }
+
+        print(f"[TTS] Provider: Deepgram Aura")
+        print(f"[TTS] Voice: {self.voice}")
+
+    async def synthesize_speech(self, text: str) -> bytes:
+        """Convert text to speech and return complete audio bytes (MP3)."""
+        params = {"model": self.voice}
+        payload = {"text": text}
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                self.base_url,
+                params=params,
+                json=payload,
+                headers=self.headers,
+            )
+            response.raise_for_status()
+            return response.content
+
+    async def synthesize_speech_stream(
+        self, text: str
+    ) -> AsyncGenerator[bytes, None]:
+        """Convert text to speech and stream audio chunks (MP3)."""
+        params = {"model": self.voice}
+        payload = {"text": text}
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            async with client.stream(
+                "POST",
+                self.base_url,
+                params=params,
+                json=payload,
+                headers=self.headers,
+            ) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes(chunk_size=4096):
+                    if chunk:
+                        yield chunk
+
+
+# Singleton instance
+tts_service = TTSService()
+
+==============================
+FILE: backend\voice_assistant\app\services\__init__.py
+==============================
+
+# This file is intentionally empty.
+# It marks 'voice_assistant/app/services' as a Python package.

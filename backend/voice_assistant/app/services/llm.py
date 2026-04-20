@@ -38,7 +38,7 @@ class LLMService:
         self.model = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
         self.provider = "groq"
 
-        print(f"[LLM] Provider: Groq ⚡")
+        print(f"[LLM] Provider: Groq (fast)")
         print(f"[LLM] Model: {self.model}")
         print(f"[LLM] Business: {business_config.get('business_name')}")
 
@@ -89,7 +89,7 @@ class LLMService:
         response = await self.client.chat.completions.create(
             model=self.model,
             messages=messages,
-            max_tokens=120,
+            max_tokens=300,
             temperature=0.7,
         )
 
@@ -108,7 +108,7 @@ class LLMService:
         stream = await self.client.chat.completions.create(
             model=self.model,
             messages=messages,
-            max_tokens=120,
+            max_tokens=300,
             temperature=0.7,
             stream=True,
         )

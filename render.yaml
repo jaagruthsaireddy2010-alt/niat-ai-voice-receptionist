@@ -1,0 +1,26 @@
+services:
+  # Backend Web Service (FastAPI)
+  - type: web
+    name: voice-assistant-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn voice_assistant.app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.10.12 # or whatever version they prefer
+      - key: DEEPGRAM_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+
+  # Frontend Static Site (Vite/React)
+  - type: static
+    name: voice-assistant-frontend
+    runtime: node
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishDir: dist
+    envVars:
+      - key: VITE_BACKEND_URL
+        sync: false # Set to the backend URL once deployed

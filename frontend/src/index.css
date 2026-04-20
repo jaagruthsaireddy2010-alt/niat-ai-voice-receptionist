@@ -15,20 +15,20 @@ body {
   background: #0f0f1a;
 }
 
-/* Custom scrollbar */
+/* Custom scrollbar - Camouflaged but functional */
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 4px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 10px;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(139, 92, 246, 0.5);
+  background: rgba(139, 92, 246, 0.05); /* Extremely subtle */
   border-radius: 10px;
+  transition: background 0.3s ease;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(139, 92, 246, 0.8);
+  background: rgba(139, 92, 246, 0.4); /* Becomes visible on hover */
 }
 
 /* Mic pulse animation */

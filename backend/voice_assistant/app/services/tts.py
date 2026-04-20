@@ -1,90 +1,80 @@
 import os
-import asyncio
 import httpx
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Optional
 from dotenv import load_dotenv
 
 load_dotenv()
 
 
 class TTSService:
+    """Text-to-Speech using Deepgram Aura TTS (aura-2-helena-en)."""
+
     def __init__(self):
-        self.api_key = os.getenv("ELEVENLABS_API_KEY")
-        self.voice_id = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")
-        self.base_url = "https://api.elevenlabs.io/v1"
+        self.api_key = os.getenv("DEEPGRAM_API_KEY")
+        self.voice = os.getenv("DEEPGRAM_TTS_VOICE", "aura-2-helena-en")
+        self.base_url = "https://api.deepgram.com/v1/speak"
 
         if not self.api_key:
-            raise ValueError("ELEVENLABS_API_KEY is not set in environment variables")
+            raise ValueError("DEEPGRAM_API_KEY is not set in environment variables")
 
         self.headers = {
-            "Accept": "audio/mpeg",
+            "Authorization": f"Token {self.api_key}",
             "Content-Type": "application/json",
-            "xi-api-key": self.api_key,
         }
 
-    async def synthesize_speech(self, text: str) -> bytes:
+        print(f"[TTS] Provider: Deepgram Aura")
+        print(f"[TTS] Voice: {self.voice}")
+
+    async def synthesize_speech(
+        self, text: str, encoding: str = "mp3", sample_rate: int = 16000, container: Optional[str] = None
+    ) -> bytes:
         """Convert text to speech and return complete audio bytes."""
-        url = f"{self.base_url}/text-to-speech/{self.voice_id}"
-
-        payload = {
-            "text": text,
-            "model_id": "eleven_turbo_v2",
-            "voice_settings": {
-                "stability": 0.5,
-                "similarity_boost": 0.75,
-                "style": 0.0,
-                "use_speaker_boost": True,
-            },
+        params = {
+            "model": self.voice,
+            "encoding": encoding,
+            "sample_rate": sample_rate,
         }
+        if container:
+            params["container"] = container
+
+        payload = {"text": text}
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(url, json=payload, headers=self.headers)
+            response = await client.post(
+                self.base_url,
+                params=params,
+                json=payload,
+                headers=self.headers,
+            )
             response.raise_for_status()
             return response.content
 
     async def synthesize_speech_stream(
-        self, text: str
+        self, text: str, encoding: str = "mp3", sample_rate: int = 16000, container: Optional[str] = None
     ) -> AsyncGenerator[bytes, None]:
         """Convert text to speech and stream audio chunks."""
-        url = f"{self.base_url}/text-to-speech/{self.voice_id}/stream"
-
-        payload = {
-            "text": text,
-            "model_id": "eleven_turbo_v2",
-            "voice_settings": {
-                "stability": 0.5,
-                "similarity_boost": 0.75,
-                "style": 0.0,
-                "use_speaker_boost": True,
-            },
+        params = {
+            "model": self.voice,
+            "encoding": encoding,
+            "sample_rate": sample_rate,
         }
+        if container:
+            params["container"] = container
+            
+        payload = {"text": text}
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             async with client.stream(
-                "POST", url, json=payload, headers=self.headers
+                "POST",
+                self.base_url,
+                params=params,
+                json=payload,
+                headers=self.headers,
             ) as response:
                 response.raise_for_status()
                 async for chunk in response.aiter_bytes(chunk_size=4096):
                     if chunk:
                         yield chunk
-
-    async def synthesize_with_timestamps(self, text: str) -> bytes:
-        """Alternative method using eleven_monolingual_v1 for faster response."""
-        url = f"{self.base_url}/text-to-speech/{self.voice_id}"
-
-        payload = {
-            "text": text,
-            "model_id": "eleven_turbo_v2_5",
-            "voice_settings": {
-                "stability": 0.5,
-                "similarity_boost": 0.75,
-            },
-        }
-
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(url, json=payload, headers=self.headers)
-            response.raise_for_status()
-            return response.content
 
 
 # Singleton instance
