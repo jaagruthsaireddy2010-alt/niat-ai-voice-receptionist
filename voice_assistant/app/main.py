@@ -17,8 +17,8 @@ from dotenv import load_dotenv
 import base64
 
 # CRITICAL: load .env BEFORE importing services that read env vars at module level
-load_dotenv()  # CWD-relative (works when run from backend/)
-load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"))  # absolute fallback
+load_dotenv()  # CWD-relative
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), "..", "..", ".env"))  # relative from voice_assistant/app/
 
 from voice_assistant.app.services.llm import llm_service
 from voice_assistant.app.services.tts import tts_service
@@ -314,7 +314,7 @@ class ConversationSession:
             await self.send_message(self.audio_manager.create_error_message(err_msg))
             return False
     async def play_opening_greeting(self):
-        """Read opening_message.txt, stream it via TTS, and append to conversation history."""
+        """Read opening_message.txt and send text + audio to user instantly."""
         try:
             greeting_path = os.path.join(os.path.dirname(__file__), "opening_message.txt")
             if os.path.exists(greeting_path):
@@ -325,33 +325,40 @@ class ConversationSession:
 
             safe_print(f"[Greeting] Sending greeting: {greeting}")
             
-            # Send status speaking so UI updates
+            # --- PHASE 1: INSTANT TEXT ---
+            # Send text message to UI immediately so user sees responsiveness
+            await self.send_message(self.audio_manager.create_response_message(greeting))
+            self.conversation_history.append({"role": "assistant", "content": greeting})
+            
+            # Send status speaking so UI updates animations
             await self.send_status("speaking")
 
-            # Zero-latency cached audio delivery
-            if greeting in FILLER_AUDIO_CACHE:
-                greeting_audio = FILLER_AUDIO_CACHE[greeting]
+            # --- PHASE 2: AUDIO DELIVERY ---
+            # Use encoding-aware cache key
+            cache_key = f"{greeting}_{self.audio_encoding}_{self.sample_rate}"
+            
+            if cache_key in FILLER_AUDIO_CACHE:
+                greeting_audio = FILLER_AUDIO_CACHE[cache_key]
             else:
+                safe_print(f"[Greeting] Cache miss for {cache_key}. Synthesizing...")
                 greeting_audio = await tts_service.synthesize_speech(
                     greeting, 
                     encoding=self.audio_encoding, 
                     sample_rate=self.sample_rate,
                     container=self.audio_container
                 )
-                FILLER_AUDIO_CACHE[greeting] = greeting_audio
+                FILLER_AUDIO_CACHE[cache_key] = greeting_audio
 
             if not self.audio_manager.is_interrupted:
                 if self.is_twilio:
                     await self._send_twilio_audio(greeting_audio)
                 else:
                     await self.send_message(self.audio_manager.create_audio_message(greeting_audio, is_final=True))
-                
-                # Add to history so LLM knows what it said
-                self.conversation_history.append({"role": "assistant", "content": greeting})
-                # Push the UI text message
-                await self.send_message(self.audio_manager.create_response_message(greeting))
+                safe_print(f"[Greeting] Audio sent successfully.")
+
         except Exception as e:
             safe_print(f"[Greeting] Error: {e}")
+            await self.send_message(self.audio_manager.create_error_message(f"Greeting Audio Failed: {e}"))
 
     async def _send_twilio_audio(self, audio_bytes: bytes):
         """Send audio to Twilio as a base64 encoded media message."""
