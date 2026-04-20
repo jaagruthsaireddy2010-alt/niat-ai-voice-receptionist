@@ -2,7 +2,6 @@ services:
   # Backend Web Service (FastAPI)
   - type: web
     name: voice-assistant-backend
-    plan: free
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt
@@ -16,12 +15,12 @@ services:
         sync: false
 
   # Frontend Static Site (Vite/React)
-  - type: static_site
+  - type: web
     name: voice-assistant-frontend
-    runtime: node
+    runtime: static
     rootDir: frontend
     buildCommand: npm install && npm run build
-    publishDir: dist
+    staticPublishPath: dist
     envVars:
       - key: VITE_BACKEND_URL
         sync: false
