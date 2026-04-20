@@ -287,6 +287,7 @@ class ConversationSession:
                 return False
 
             # Send all chunks except the last with is_final=False
+            for chunk in chunks[:-1]:
                 if self.is_twilio:
                     await self._send_twilio_audio(chunk)
                 else:
@@ -476,7 +477,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     try:
         safe_print(f"[WS] Connecting Deepgram STT...")
         try:
-            await asyncio.wait_for(session.initialize_stt(), timeout=15.0)
+            await asyncio.wait_for(session.initialize_stt(), timeout=30.0)
         except (asyncio.TimeoutError, Exception) as e:
             await session.send_message(session.audio_manager.create_error_message(f"STT failed: {e}"))
             return
