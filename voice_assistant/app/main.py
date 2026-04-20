@@ -475,13 +475,11 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     active_sessions[session_id] = session
 
     try:
-        safe_print(f"[WS] Connecting Deepgram STT...")
-        try:
-            await asyncio.wait_for(session.initialize_stt(), timeout=30.0)
-        except (asyncio.TimeoutError, Exception) as e:
-            await session.send_message(session.audio_manager.create_error_message(f"STT failed: {e}"))
-            return
+        # 1. Start STT in background so it doesn't block the greeting
+        safe_print(f"[WS] Connecting Deepgram STT in background...")
+        asyncio.create_task(session.initialize_stt())
 
+        # 2. Go to ready immediately so frontend can send "start"
         await session.send_status("ready")
         safe_print(f"[WS] Ready: {session_id}")
 
