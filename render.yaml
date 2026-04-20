@@ -16,13 +16,13 @@ services:
         sync: false
 
   # Frontend Static Site (Vite/React)
-  - type: static
+  - type: web
     name: voice-assistant-frontend
     plan: free
-    runtime: node
+    runtime: static
     rootDir: frontend
     buildCommand: npm install && npm run build
-    staticPublishDir: dist
+    staticPublishPath: dist
     envVars:
       - key: VITE_BACKEND_URL
         sync: false
