@@ -83,13 +83,17 @@ class ConversationSession:
         await self.send_message(self.audio_manager.create_status_message(status, **kwargs))
 
     async def initialize_stt(self):
-        self.stt_service = STTService()
-        await self.stt_service.connect(
-            on_transcript=self.on_transcript,
-            on_utterance_end=self.on_utterance_end,
-            encoding=self.audio_encoding,
-            sample_rate=self.sample_rate
-        )
+        try:
+            self.stt_service = STTService()
+            await self.stt_service.connect(
+                on_transcript=self.on_transcript,
+                on_utterance_end=self.on_utterance_end,
+                encoding=self.audio_encoding,
+                sample_rate=self.sample_rate
+            )
+        except Exception as e:
+            safe_print(f"[Session] STT background init failed: {e}")
+            await self.send_message(self.audio_manager.create_error_message(f"STT Connection Failed: {e}"))
 
     async def on_transcript(self, text: str, is_final: bool, speech_final: bool):
         if self.ai_speaking:
