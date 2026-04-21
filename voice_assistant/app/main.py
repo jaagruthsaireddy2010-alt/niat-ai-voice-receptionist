@@ -415,11 +415,10 @@ async def root():
 async def health():
     return {"status": "healthy", "active_sessions": len(active_sessions)}
 
-from fastapi import Request
-
 @app.api_route("/voice", methods=["GET", "POST"])
 async def voice_webhook(request: Request):
     """Twilio Voice Webhook - Returns TwiML to start audio stream."""
+    safe_print(f"[Twilio] Incoming call received at /voice")
     host = request.url.netloc
     twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
@@ -442,11 +441,12 @@ async def twilio_websocket_endpoint(websocket: WebSocket):
     session.audio_container = "none"
     active_sessions[session_id] = session
 
-    safe_print(f"[Twilio] Connected: {session_id}")
+    safe_print(f"[Twilio] WebSocket Connected: {session_id}")
 
     try:
-        await session.initialize_stt()
-        
+        # Start STT in background so it doesn't block the start event
+        asyncio.create_task(session.initialize_stt())
+
         while True:
             data = await websocket.receive_text()
             msg = json.loads(data)
