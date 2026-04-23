@@ -1,11 +1,11 @@
 {
-  "business_name": "Jaagruth Dentals",
+  "business_name": "Prince Dentals",
   "business_type": "Dental Clinic",
-  "owner_name": "Dr. Jaagruth",
+  "owner_name": "Dr. Prince",
   "location": "Hyderabad, India",
   "phone": "+91 98765 43210",
-  "email": "info@jaagruthdentals.com",
-  "website": "www.jaagruthdentals.com",
+  "email": "info@princedentals.com",
+  "website": "www.princedentals.com",
   "working_hours": "Monday to Saturday: 9:00 AM - 8:00 PM, Sunday: 10:00 AM - 2:00 PM",
   "emergency": "24/7 emergency dental care available on call",
 
@@ -45,7 +45,7 @@
     },
     {
       "question": "Is the first consultation free?",
-      "answer": "Yes your first consultation at Jaagruth Dentals is completely free"
+      "answer": "Yes your first consultation at Prince Dentals is completely free"
     },
     {
       "question": "Do you treat children?",
@@ -100,7 +100,7 @@
     "If user mentions pain or emergency, prioritize getting their contact immediately"
   ],
 
-  "closing_message": "We will contact you as soon as possible on your given number. Thank you for choosing Jaagruth Dentals!",
+  "closing_message": "We will contact you as soon as possible on your given number. Thank you for choosing Prince Dentals!",
 
-  "greeting": "Thank you for calling Jaagruth Dentals! This is Priya. How can I help you today?"
+  "greeting": "Thank you for calling Prince Dentals! This is Priya. How can I help you today?"
 }

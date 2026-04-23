@@ -5,9 +5,9 @@ file_path = "src/components/VoiceAssistant.tsx"
 with open(file_path, 'r', encoding='utf-8') as f:
     text = f.read()
 
-# 1. Remove Jaagruth Dentals and add System Online
+# 1. Remove Prince Dentals and add System Online
 text = text.replace(
-    '<p className="text-[12px] text-[#9CA3AF] font-medium">Jaagruth Dentals</p>',
+    '<p className="text-[12px] text-[#9CA3AF] font-medium">Prince Dentals</p>',
     '<p className="text-[12px] text-[#A7F3D0]/60 font-medium tracking-widest uppercase">System Online</p>'
 )
 

@@ -58,7 +58,7 @@ new_jsx = """  return (
             </div>
             <div>
               <h1 className="text-sm font-semibold tracking-wide text-white">AI Voice Receptionist</h1>
-              <p className="text-[12px] text-[#9CA3AF] font-medium">Jaagruth Dentals</p>
+              <p className="text-[12px] text-[#9CA3AF] font-medium">Prince Dentals</p>
             </div>
           </div>
           

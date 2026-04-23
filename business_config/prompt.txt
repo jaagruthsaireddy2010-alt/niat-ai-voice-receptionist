@@ -13,13 +13,13 @@
 #
 # ============================================================
 
-Business Name: Jaagruth Dentals
+Business Name: Prince Dentals
 Business Type: Dental Clinic
-Owner: Dr. Jaagruth
+Owner: Dr. Prince
 Location: Hyderabad, India
 Phone: +91 98765 43210
-Email: info@jaagruthdentals.com
-Website: www.jaagruthdentals.com
+Email: info@princedentals.com
+Website: www.princedentals.com
 
 Working Hours: Monday to Saturday: 9:00 AM - 8:00 PM, Sunday: 10:00 AM - 2:00 PM
 Emergency: 24/7 emergency dental care available on call
