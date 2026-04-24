@@ -244,8 +244,9 @@ class ConversationSession:
     async def _tts_chunk_filler(self, phrase: str):
         """Dedicated chunk sender for fillers with zero-latency caching."""
         try:
-            if phrase in FILLER_AUDIO_CACHE:
-                filler_audio = FILLER_AUDIO_CACHE[phrase]
+            cache_key = f"{phrase}_{self.audio_encoding}_{self.sample_rate}"
+            if cache_key in FILLER_AUDIO_CACHE:
+                filler_audio = FILLER_AUDIO_CACHE[cache_key]
             else:
                 filler_audio = await tts_service.synthesize_speech(
                     phrase, 
@@ -253,14 +254,14 @@ class ConversationSession:
                     sample_rate=self.sample_rate,
                     container=self.audio_container
                 )
-                FILLER_AUDIO_CACHE[phrase] = filler_audio
+                FILLER_AUDIO_CACHE[cache_key] = filler_audio
 
             if not self.audio_manager.is_interrupted:
                 if self.is_twilio:
                     await self._send_twilio_audio(filler_audio)
                 else:
                     await self.send_message(self.audio_manager.create_audio_message(filler_audio, is_final=True))
-                safe_print(f"[Filler] Sent phrase: '{phrase}' (Cached: {phrase in FILLER_AUDIO_CACHE})")
+                safe_print(f"[Filler] Sent phrase: '{phrase}' (Cached: {cache_key in FILLER_AUDIO_CACHE})")
         except Exception as e:
             safe_print(f"[Filler] generation failed: {e}")
 
@@ -401,9 +402,13 @@ async def preload_greeting():
             greeting = "Hello! I am an AI receptionist. How can I help you today?"
             
         safe_print(f"[Preload] Caching greeting: {greeting}")
-        audio = await tts_service.synthesize_speech(greeting)
-        FILLER_AUDIO_CACHE[greeting] = audio
-        safe_print(f"[Preload] Greeting cached successfully. Zero-latency ready.")
+        audio_web = await tts_service.synthesize_speech(greeting, encoding="linear16", sample_rate=16000)
+        FILLER_AUDIO_CACHE[f"{greeting}_linear16_16000"] = audio_web
+        
+        audio_twilio = await tts_service.synthesize_speech(greeting, encoding="mulaw", sample_rate=8000, container="none")
+        FILLER_AUDIO_CACHE[f"{greeting}_mulaw_8000"] = audio_twilio
+        
+        safe_print(f"[Preload] Greeting cached successfully for Web and Twilio.")
     except Exception as e:
         safe_print(f"[Preload] Failed to cache greeting: {e}")
 
