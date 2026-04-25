@@ -108,14 +108,11 @@ class ConversationSession:
             return
 
         if speech_final and text.strip():
+            self.transcript_buffer += " " + text
+            # Do NOT trigger LLM yet. Wait for UtteranceEnd so users can pause.
             await self.send_message(
-                self.audio_manager.create_transcript_message(text, True, True)
+                self.audio_manager.create_transcript_message(text, True, False)
             )
-            full_text = (self.transcript_buffer + " " + text).strip()
-            self.transcript_buffer = ""
-            if not self.is_processing:
-                self.is_processing = True   # guard immediately to prevent double-fire
-                asyncio.create_task(self.process_user_input(full_text))
         elif is_final and text.strip():
             self.transcript_buffer += " " + text
         elif text.strip():
