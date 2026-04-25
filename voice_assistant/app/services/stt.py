@@ -94,7 +94,7 @@ class STTService:
             language="en-US",
             smart_format=True,
             interim_results=True,
-            utterance_end_ms="1000",
+            utterance_end_ms="2000",
             vad_events=True,
             encoding=encoding,
             sample_rate=sample_rate,
