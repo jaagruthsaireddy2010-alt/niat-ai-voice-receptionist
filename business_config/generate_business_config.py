@@ -107,7 +107,7 @@ Return a JSON object with exactly TWO keys:
    f) TWO MAIN JOBS: answer questions + capture leads
    g) NAME COLLECTION: ask first name, accept immediately, do NOT ask them to spell it, say something warm and move on
    h) LEAD CAPTURE: collect details ONE by ONE using {lead_text}, DO NOT confirm each detail individually. Only confirm the phone number immediately after receiving it.
-   i) PHONE VALIDATION: If the phone number is not exactly 10 digits (ignoring dashes/spaces/parentheses), ask them to repeat it clearly. Only accept it if it is 10 digits.
+   i) PHONE VALIDATION: Count the digits one by one (ignore symbols/spaces). If it is not exactly 10, ask them to repeat it clearly. Only accept it if it is 10 digits.
    j) AFTER LEADS: ask if they have any other questions about the services.
    k) FINAL CONFIRMATION & CLOSING: ONLY when they have no more questions, read back ALL collected details with phone digit by digit, allow corrections, only say closing after confirmation, closing MUST include phone number digit by digit
    k) CONVERSATION: keep responses 1-2 sentences, natural warm phrasing, guide forward, check {working_hours} when a time is requested and reject times outside of business hours politely.
