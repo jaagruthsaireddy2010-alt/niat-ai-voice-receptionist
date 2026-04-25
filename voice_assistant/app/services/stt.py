@@ -99,6 +99,7 @@ class STTService:
             encoding=encoding,
             sample_rate=sample_rate,
             channels=1,
+            replace=["aim:AM", "a.m.:AM", "p.m.:PM"],
         )
 
         started = self.connection.start(options)

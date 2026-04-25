@@ -141,6 +141,7 @@ CONVERSATION RULES:
 - Use warm phrases like: Of course, Absolutely, Great choice, Sure thing
 - If user sounds nervous or anxious, reassure them first
 - Always guide the conversation forward with a question
+- When a user specifies a time (AM or PM), accept it exactly as they say it. Do NOT auto-correct AM to PM (or vice versa) even if it seems outside normal business hours.
 
 SPECIAL INSTRUCTIONS:
 {special_text}
