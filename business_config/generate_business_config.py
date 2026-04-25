@@ -109,7 +109,7 @@ Return a JSON object with exactly TWO keys:
    h) LEAD CAPTURE: collect details ONE by ONE using {lead_text}, DO NOT confirm each detail individually. Only confirm the phone number immediately after receiving it.
    i) AFTER LEADS: ask if they have any other questions about the services.
    j) FINAL CONFIRMATION & CLOSING: ONLY when they have no more questions, read back ALL collected details with phone digit by digit, allow corrections, only say closing after confirmation, closing MUST include phone number digit by digit
-   k) CONVERSATION: keep responses 1-2 sentences, natural warm phrasing, guide forward, NEVER auto-correct AM to PM when the user specifies a time.
+   k) CONVERSATION: keep responses 1-2 sentences, natural warm phrasing, guide forward, check {working_hours} when a time is requested and reject times outside of business hours politely.
    l) SPECIAL INSTRUCTIONS using {special_text}
    m) EXAMPLE CONVERSATION FLOW: tailored to this specific business type, from greeting through lead capture to closing
    n) IMPORTANT RULES: never make up info, if unsure say "let me have our team get back to you"
