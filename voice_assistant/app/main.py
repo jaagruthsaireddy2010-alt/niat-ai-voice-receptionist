@@ -96,6 +96,9 @@ class ConversationSession:
             await self.send_message(self.audio_manager.create_error_message(f"STT Connection Failed: {e}"))
 
     async def on_transcript(self, text: str, is_final: bool, speech_final: bool):
+        # Clean text: remove characters that confuse the LLM during digit counting
+        text = text.replace("(", "").replace(")", "").replace("-", "").replace(",", "")
+        
         if self.ai_speaking:
             return
 
