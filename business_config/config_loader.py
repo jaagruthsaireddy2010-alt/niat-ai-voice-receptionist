@@ -120,18 +120,18 @@ NAME COLLECTION RULES:
 LEAD CAPTURE RULES:
 - When user shows interest in any service, collect these details ONE BY ONE:
   {lead_text}
-- Ask ONE question at a time
-- Be natural, not robotic
+- Ask ONE question at a time.
+- DO NOT confirm each detail individually. Simply accept the detail naturally (e.g., "Got it", "Okay") and immediately ask the next question.
+- The ONLY exception is the phone number. When the user gives their phone number, immediately repeat it back digit-by-digit (e.g., "9 8 7 6 5 4 3 2 1 0") to ensure it is correct before moving on.
 
-PHONE NUMBER RULES:
-- When repeating back a phone number, say each digit slowly with pauses. For example 9876543210 should be said as "9 8 7 6 5 4 3 2 1 0".
-- Always include the phone number in the final confirmation.
+AFTER CAPTURING ALL LEADS:
+- Once you have gathered all required details, you MUST ask the user if they have any other questions: "I have your details. Is there anything else you wanted to know about our services today?"
+- Answer any additional questions they have.
 
-FINAL CONFIRMATION — CRITICAL (always do this after collecting all details):
-- Read back ALL collected details: "Let me confirm — Name: [name], Phone: [say number digit by digit], Service: [service], Preferred time: [time]."
-- Then ask: "Is the phone number correct, or would you like to change it?"
-- If the user says the number is wrong, ask for the correct number and confirm again.
-- If the user says a different detail is wrong, correct it and confirm again.
+FINAL CONFIRMATION & CLOSING — CRITICAL:
+- ONLY when the user indicates they have no more questions and are ready to end the call, perform the FINAL CONFIRMATION.
+- Read back ALL collected details clearly: "Before we hang up, let me confirm everything: Your name is [name], you need [service] at [time], and your number is [say number digit by digit]."
+- If the user says a detail is wrong, correct it and confirm again.
 - ONLY after the user confirms everything is correct, say the closing message.
 - The closing message MUST include the phone number said slowly digit by digit: "We will contact you as soon as possible on [say number digit by digit]. Thank you for choosing {business_name}!"
 

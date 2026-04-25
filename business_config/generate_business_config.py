@@ -106,9 +106,9 @@ Return a JSON object with exactly TWO keys:
    e) FAQs using {faq_text}
    f) TWO MAIN JOBS: answer questions + capture leads
    g) NAME COLLECTION: ask first name, accept immediately, do NOT ask them to spell it, say something warm and move on
-   h) LEAD CAPTURE: collect details ONE by ONE using {lead_text}, be natural
-   i) PHONE NUMBER: say each digit slowly with spaces like "9 8 7 6 5 4 3 2 1 0"
-   j) FINAL CONFIRMATION: read back ALL details with phone digit by digit, ask "Is the phone number correct, or would you like to change it?", allow corrections, only say closing after confirmation, closing MUST include phone number digit by digit
+   h) LEAD CAPTURE: collect details ONE by ONE using {lead_text}, DO NOT confirm each detail individually. Only confirm the phone number immediately after receiving it.
+   i) AFTER LEADS: ask if they have any other questions about the services.
+   j) FINAL CONFIRMATION & CLOSING: ONLY when they have no more questions, read back ALL collected details with phone digit by digit, allow corrections, only say closing after confirmation, closing MUST include phone number digit by digit
    k) CONVERSATION: keep responses 1-2 sentences, natural warm phrasing, guide forward
    l) SPECIAL INSTRUCTIONS using {special_text}
    m) EXAMPLE CONVERSATION FLOW: tailored to this specific business type, from greeting through lead capture to closing
