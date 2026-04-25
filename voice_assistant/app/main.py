@@ -109,16 +109,20 @@ class ConversationSession:
 
         if speech_final and text.strip():
             self.transcript_buffer += " " + text
-            # Do NOT trigger LLM yet. Wait for UtteranceEnd so users can pause.
+            # Treat as interim so it updates the live bubble but doesn't double-post
             await self.send_message(
-                self.audio_manager.create_transcript_message(text, True, False)
+                self.audio_manager.create_transcript_message(self.transcript_buffer.strip(), False, False)
             )
         elif is_final and text.strip():
             self.transcript_buffer += " " + text
+            await self.send_message(
+                self.audio_manager.create_transcript_message(self.transcript_buffer.strip(), False, False)
+            )
         elif text.strip():
             # Interim — show live in UI
+            current_live = (self.transcript_buffer + " " + text).strip()
             await self.send_message(
-                self.audio_manager.create_transcript_message(text, False, False)
+                self.audio_manager.create_transcript_message(current_live, False, False)
             )
 
     async def on_utterance_end(self):
