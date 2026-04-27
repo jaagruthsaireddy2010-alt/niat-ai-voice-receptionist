@@ -30,12 +30,12 @@ class LLMService:
         """Setup Groq client — fastest option."""
         from groq import AsyncGroq
 
-        api_key = os.getenv("GROQ_API_KEY")
+        api_key = os.getenv("GROQ_API_KEY", "").strip()
         if not api_key:
             raise ValueError("GROQ_API_KEY is not set in .env file")
 
         self.client = AsyncGroq(api_key=api_key)
-        self.model = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+        self.model = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant").strip()
         self.provider = "groq"
 
         print(f"[LLM] Provider: Groq (fast)")
@@ -48,7 +48,7 @@ class LLMService:
         import httpx
 
         self.client = AsyncOpenAI(
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
             base_url="https://openrouter.ai/api/v1",
             http_client=httpx.AsyncClient(
                 headers={
@@ -57,7 +57,7 @@ class LLMService:
                 }
             ),
         )
-        self.model = os.getenv("OPENROUTER_MODEL", "openai/gpt-oss-120b:free")
+        self.model = os.getenv("OPENROUTER_MODEL", "openai/gpt-oss-120b:free").strip()
         self.provider = "openrouter"
 
         print(f"[LLM] Provider: OpenRouter")
@@ -68,9 +68,9 @@ class LLMService:
         from openai import AsyncOpenAI
 
         self.client = AsyncOpenAI(
-            api_key=os.getenv("OPENAI_API_KEY"),
+            api_key=os.getenv("OPENAI_API_KEY", "").strip(),
         )
-        self.model = os.getenv("OPENAI_MODEL", "gpt-4o")
+        self.model = os.getenv("OPENAI_MODEL", "gpt-4o").strip()
         self.provider = "openai"
 
         print(f"[LLM] Provider: OpenAI")

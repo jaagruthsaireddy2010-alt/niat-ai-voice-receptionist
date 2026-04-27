@@ -10,7 +10,7 @@ class TTSService:
     """Text-to-Speech using Deepgram Aura TTS (aura-2-helena-en)."""
 
     def __init__(self):
-        self.api_key = os.getenv("DEEPGRAM_API_KEY")
+        self.api_key = os.getenv("DEEPGRAM_API_KEY", "").strip()
         self.voice = os.getenv("DEEPGRAM_TTS_VOICE", "aura-2-helena-en").strip()
         self.base_url = "https://api.deepgram.com/v1/speak"
 

@@ -12,7 +12,7 @@ load_dotenv()
 
 class STTService:
     def __init__(self):
-        self.api_key = os.getenv("DEEPGRAM_API_KEY")
+        self.api_key = os.getenv("DEEPGRAM_API_KEY", "").strip()
         if not self.api_key:
             raise ValueError("DEEPGRAM_API_KEY is not set in environment variables")
 
