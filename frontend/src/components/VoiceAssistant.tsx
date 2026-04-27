@@ -378,7 +378,7 @@ const VoiceAssistant: React.FC = () => {
       }
       setTimeout(() => {
         if (!resolved) { resolved = true; reject(new Error('WS timeout')) }
-      }, 12000)
+      }, 30000)
     })
   }, [handleWsMessage, addDebug])
 
