@@ -11,7 +11,7 @@ class TTSService:
 
     def __init__(self):
         self.api_key = os.getenv("DEEPGRAM_API_KEY")
-        self.voice = os.getenv("DEEPGRAM_TTS_VOICE", "aura-2-helena-en")
+        self.voice = os.getenv("DEEPGRAM_TTS_VOICE", "aura-2-helena-en").strip()
         self.base_url = "https://api.deepgram.com/v1/speak"
 
         if not self.api_key:
