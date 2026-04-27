@@ -347,8 +347,9 @@ const VoiceAssistant: React.FC = () => {
 
   const connectWebSocket = useCallback((sessionId: string): Promise<void> => {
     return new Promise((resolve, reject) => {
-      const backendUrl = import.meta.env.VITE_BACKEND_URL || 'localhost:8000'
-      const protocol = backendUrl.includes('localhost') ? 'ws' : 'wss'
+      const rawBackendUrl = import.meta.env.VITE_BACKEND_URL || 'localhost:8000'
+      const backendUrl = rawBackendUrl.replace(/^https?:\/\//, '')
+      const protocol = rawBackendUrl.includes('localhost') ? 'ws' : 'wss'
       const url = `${protocol}://${backendUrl}/ws/${sessionId}`
       addDebug(`Connecting: ${url}`)
       const ws = new WebSocket(url)
