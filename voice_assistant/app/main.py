@@ -64,12 +64,17 @@ def safe_print(*args, **kwargs):
         pass
 
 
-IS_PROD = os.getenv("ENV", "development").lower() == "production"
-ALLOWED_ORIGINS = [
-    o.strip()
-    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
-    if o.strip()
-]
+def _clean_origin(val: str) -> str:
+    return val.strip().strip("\"'").strip("\u200b\ufeff").rstrip("/").lower()
+
+
+IS_PROD = os.getenv("ENV", "development").strip().lower() == "production"
+_raw_origins = next(
+    (v for k, v in os.environ.items() if k.strip() == "ALLOWED_ORIGINS" and v.strip()),
+    "http://localhost:5173,http://127.0.0.1:5173",
+)
+ALLOWED_ORIGINS = [_clean_origin(o) for o in _raw_origins.split(",") if _clean_origin(o)]
+safe_print(f"[Security] IS_PROD={IS_PROD} | ALLOWED_ORIGINS={ALLOWED_ORIGINS}")
 
 app = FastAPI(
     title="AI Voice Receptionist",
@@ -84,8 +89,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["Content-Type", "Authorization"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
 )
 
 
@@ -960,12 +965,12 @@ async def preload_greeting():
         safe_print(f"[Preload] Failed to cache greeting: {e}")
 
 
-@app.get("/")
+@app.api_route("/", methods=["GET", "HEAD"])
 async def root():
     return {"status": "AI Voice Receptionist", "stt": "Deepgram Nova-3", "tts": "Smallest.ai Lightning"}
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health():
     return {"status": "healthy", "active_sessions": len(active_sessions)}
 
@@ -1048,8 +1053,9 @@ async def api_delete_call(call_id: int):
 
 @app.websocket("/ws/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str):
-    origin = websocket.headers.get("origin", "")
+    origin = _clean_origin(websocket.headers.get("origin", ""))
     if IS_PROD and origin and origin not in ALLOWED_ORIGINS:
+        safe_print(f"[WS] Rejected origin={origin!r} | allowed={ALLOWED_ORIGINS}")
         await websocket.close(code=1008, reason="Forbidden origin")
         return
 
