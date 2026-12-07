@@ -125,15 +125,14 @@ class LLMService:
             else:
                 prompt += (
                     f"\n\nSTRICT LANGUAGE RULE — ACTIVE LANGUAGE: {language_name}\n"
-                    f"- Reply ONLY in {language_name} native script. NEVER write English sentences "
-                    f"(no 'Got it', 'I'm sorry', 'Could you please').\n"
-                    f"- You may keep single gym words in English (membership, monthly, annual, trial, yoga, trainer, gym) "
-                    f"and phone numbers as digits (0-9).\n"
+                    f"- Reply ONLY in natural, everyday spoken {language_name} native script (the way a friendly Indian receptionist talks on the phone — NOT formal textbook or literary {language_name}).\n"
+                    f"- NEVER write English sentences anywhere in the reply — including openings, confirmations, and goodbyes (no 'Before we hang up', 'We will contact you', 'Thank you for choosing', 'Got it', or 'I'm sorry'). Translate the meaning naturally into {language_name}.\n"
+                    f"- You may keep single everyday gym/booking words in English (membership, monthly, annual, trial, yoga, physiotherapy, trainer, gym, appointment) and phone numbers as digits (0-9).\n"
+                    f"- Ask strictly ONE question per reply. NEVER use parentheses () or bracketed notes.\n"
                     f"- If a hidden note gives a confirmed 10-digit phone number, accept it immediately, "
-                    f"read the digits back with spaces (e.g. 9 8 8 6 7 5 1 6 6 2) in {language_name}, and move on.\n"
+                    f"read the digits back with spaces (e.g. 9 8 8 6 7 5 1 6 6 2) in {language_name}, and ask ONLY the next single missing question.\n"
                     f"- If a hidden note says only partial digits were heard, ask ONLY for the missing digits in {language_name}.\n"
-                    f"- NEVER print bracketed notes or tags in your reply. Never claim we only support one language.\n"
-                    f"- Use 1 to 2 sentences for quick replies, or up to 3 to 4 sentences when a full explanation is needed. Never write 'User', 'User:', or 'Waiting'."
+                    f"- Keep routine replies to 1–2 short sentences, and explanations to 2–3 short, easy-to-understand spoken sentences. Never write 'User', 'User:', or 'Waiting'."
                 )
                 final_user_msg = f"{user_message}\n[Reply ONLY in {language_name} native script, no 'User' text.]"
 

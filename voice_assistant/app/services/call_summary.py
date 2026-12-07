@@ -74,6 +74,9 @@ _CLOSING_PHRASES = (
     "సంప్రదిస్తాం",
     "సంప్రదిస్తాము",
     "కాల్ చేస్తాం",
+    "కాల్ చేస్తాము",
+    "ఫోన్ చేస్తాం",
+    "ఫోన్ చేస్తాము",
     "ఎంచుకున్నందుకు",
     "మంచి రోజు",
     "శుభ దినం",
@@ -105,11 +108,15 @@ _CLOSING_PHRASES = (
 
 
 def is_closing_reply(text: str) -> bool:
-    """Return True when Priya gives the final callback/closing confirmation (not a question)."""
-    if not text or "?" in text:
+    """Return True when Priya ends with the final callback/closing message (not a question)."""
+    if not text:
         return False
-    low = text.lower()
-    return any(phrase in low for phrase in _CLOSING_PHRASES)
+    stripped = text.strip()
+    if stripped.endswith("?"):
+        return False
+    # Check everything after the last question mark so an earlier question doesn't block a real closing
+    tail = stripped.rsplit("?", 1)[-1].lower()
+    return any(phrase in tail for phrase in _CLOSING_PHRASES)
 
 
 def _parse_json_object(raw: str) -> dict:
