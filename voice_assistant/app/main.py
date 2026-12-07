@@ -433,6 +433,10 @@ class ConversationSession:
         if pending and not self.ai_speaking and not self.is_processing:
             safe_print(f"[Turn] Running held phrase: '{pending}'")
             await self._dispatch_utterance(pending)
+        elif not self.ai_speaking and not self.is_processing and not self._pending_hangup and not self._ending_on_inactivity:
+            self._arm_inactivity_timer()
+        elif not self.ai_speaking and not self.is_processing and not self._pending_hangup and not self._ending_on_inactivity:
+            self._arm_inactivity_timer()
 
     async def handle_language_choice(self, user_text: str):
         """First turn: lock the call to a supported language, or say we can't."""
