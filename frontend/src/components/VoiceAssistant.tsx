@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { Mic, ChevronDown, TerminalSquare, ClipboardCopy, CheckCircle2, Headphones, Activity } from 'lucide-react'
+import { Mic, ChevronDown, TerminalSquare, ClipboardCopy, CheckCircle2, Headphones, Activity, User, Database, BookOpen } from 'lucide-react'
+import CallSummaryPanel, { buildWhatsAppMessage, CallSummary, SendStatus } from './CallSummaryPanel'
+import CallDatabasePage from './CallDatabasePage'
+import { EntryGateOverlay, JudgeReadmeModal, MicConfirmModal, MicSelectModal, DemoFaqSidebar } from './HackathonGuide'
 
 type Status = 'idle' | 'connecting' | 'ready' | 'listening' | 'processing' | 'speaking' | 'error'
 
@@ -8,7 +11,7 @@ interface Message {
   role: 'user' | 'assistant'
   text: string
   timestamp: Date
-  isFiller?: boolean   // NEW: marks filler phrases so they show differently
+  isFiller?: boolean
 }
 
 interface WSMessage {
@@ -19,37 +22,81 @@ interface WSMessage {
   speech_final?: boolean
   audio?: string
   message?: string
+  language?: string
+  summary?: Partial<CallSummary>
+  seconds?: number
+  reason?: string
+}
+
+const EMPTY_SUMMARY: CallSummary = {
+  name: '',
+  phone: '',
+  language: '',
+  duration: '',
+  about: '',
+  conclusion: '',
+  priority: '',
+  intent: '',
+  tags: [],
 }
 
 const generateId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
 
-// ─────────────────────────────────────────────────────
-// Streaming Audio Player
-// Collects MP3 chunks, decodes them, plays sequentially.
-// Starts playing immediately on first chunk - no waiting.
-// ─────────────────────────────────────────────────────
+function detectLanguageFromReply(text: string): string | null {
+  if (/తెలుగులో/.test(text)) return 'తెలుగు'
+  if (/हिंदी में/.test(text)) return 'हिंदी'
+  if (/தமிழில்/.test(text)) return 'தமிழ்'
+  if (/ಕನ್ನಡದಲ್ಲಿ/.test(text)) return 'ಕನ್ನಡ'
+  if (/मराठीत/.test(text)) return 'मराठी'
+  if (/বাংলায়/.test(text)) return 'বাংলা'
+  if (/continue in English|switching to English/i.test(text)) return 'English'
+  return null
+}
+
+async function sendSummaryToOwner(summary: CallSummary) {
+  const res = await fetch('/api/send-whatsapp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      message: buildWhatsAppMessage(summary),
+      summary,
+    }),
+  })
+  if (!res.ok) throw new Error(`Send failed (${res.status})`)
+  return res.json().catch(() => ({}))
+}
+
 class StreamingAudioPlayer {
   private ctx: AudioContext | null = null
   private rawChunks: Uint8Array[] = []
   private playing = false
   private interrupted = false
   private onDone: (() => void) | null = null
+  private onError: ((msg: string) => void) | null = null
   private activeSources: Set<AudioBufferSourceNode> = new Set()
   private nextStartTime = 0
   private pendingFlushes = 0
 
-  constructor(onDone: () => void) {
+  constructor(onDone: () => void, onError?: (msg: string) => void) {
     this.onDone = onDone
+    this.onError = onError || null
   }
 
   private getCtx(): AudioContext {
     if (!this.ctx || this.ctx.state === 'closed') {
       this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)()
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume()
-    }
     return this.ctx
+  }
+
+  async prime() {
+    const ctx = this.getCtx()
+    if (ctx.state === 'suspended') await ctx.resume()
+    const buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
+    const src = ctx.createBufferSource()
+    src.buffer = buffer
+    src.connect(ctx.destination)
+    src.start()
   }
 
   addChunk(bytes: Uint8Array) {
@@ -72,11 +119,14 @@ class StreamingAudioPlayer {
 
     try {
       const ctx = this.getCtx()
-      const audioBuffer = await ctx.decodeAudioData(combined.buffer.slice(0))
+      if (ctx.state === 'suspended') await ctx.resume()
+      const copy = combined.buffer.slice(combined.byteOffset, combined.byteOffset + combined.byteLength)
+      const audioBuffer = await ctx.decodeAudioData(copy)
       if (this.interrupted) { this.pendingFlushes--; return }
       this._playBuffer(audioBuffer)
     } catch (e) {
       console.error('[Audio] decode error', e)
+      this.onError?.('Speaker could not play the voice audio')
       this.pendingFlushes--
       this._checkDone()
     }
@@ -88,12 +138,12 @@ class StreamingAudioPlayer {
 
     const now = ctx.currentTime
     const startAt = Math.max(now, this.nextStartTime)
-    this.nextStartTime = startAt + audioBuffer.duration / 1.25
+    this.nextStartTime = startAt + audioBuffer.duration
 
     const source = ctx.createBufferSource()
     this.activeSources.add(source)
     source.buffer = audioBuffer
-    source.playbackRate.value = 1.25
+    source.playbackRate.value = 1.0
     source.connect(ctx.destination)
 
     source.onended = () => {
@@ -129,6 +179,18 @@ class StreamingAudioPlayer {
     this.nextStartTime = 0
   }
 
+  barge() {
+    this.playing = false
+    this.rawChunks = []
+    this.pendingFlushes = 0
+    for (const src of this.activeSources) {
+      try { src.stop(); src.disconnect() } catch (_) {}
+    }
+    this.activeSources.clear()
+    this.nextStartTime = 0
+    this.interrupted = false
+  }
+
   reset() {
     this.interrupted = false
     this.playing = false
@@ -153,7 +215,56 @@ const VoiceAssistant: React.FC = () => {
   const [selectedMicId, setSelectedMicId] = useState<string>('default')
   const [micMuted, setMicMuted] = useState(false)
 
-  // ── NEW: tracks whether backend is generating (filler animation) ──
+  // ── Call Summary & History slide state ──
+  const [callSummary, setCallSummary] = useState<CallSummary>(EMPTY_SUMMARY)
+  const [sendStatus, setSendStatus] = useState<SendStatus>('idle')
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false)
+  const [showEntryGate, setShowEntryGate] = useState(true)
+  const [showReadmeModal, setShowReadmeModal] = useState(false)
+  const [showMicConfirm, setShowMicConfirm] = useState(false)
+  const [hasConfirmedReadme, setHasConfirmedReadme] = useState(false)
+  const [hasSelectedMic, setHasSelectedMic] = useState(false)
+  const [showMicSelectModal, setShowMicSelectModal] = useState(false)
+  const [isFaqOpen, setIsFaqOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
+  )
+
+  const [showDatabasePage, setShowDatabasePage] = useState<boolean>(
+    () => window.location.hash === '#/database'
+  )
+
+  useEffect(() => {
+    const onHash = () => setShowDatabasePage(window.location.hash === '#/database')
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  const openDatabasePage = useCallback(() => {
+    window.location.hash = '#/database'
+    setShowDatabasePage(true)
+  }, [])
+
+  const closeDatabasePage = useCallback(() => {
+    window.location.hash = ''
+    setShowDatabasePage(false)
+  }, [])
+
+  const [hasSavedSummary, setHasSavedSummary] = useState(false)
+  const [hangupCountdown, setHangupCountdown] = useState<number | null>(null)
+  const closeConnectionRef = useRef<() => void>(() => {})
+  const hangupTimerRef = useRef<number | null>(null)
+
+  const clearHangupCountdown = useCallback(() => {
+    if (hangupTimerRef.current !== null) {
+      window.clearInterval(hangupTimerRef.current)
+      hangupTimerRef.current = null
+    }
+    setHangupCountdown(null)
+  }, [])
+  const [isEditingSummary, setIsEditingSummary] = useState(false)
+  const [editDraft, setEditDraft] = useState<CallSummary>(EMPTY_SUMMARY)
+  const [editTagsInput, setEditTagsInput] = useState('')
+
   const [isThinking, setIsThinking] = useState(false)
   const [micBurst, setMicBurst] = useState(false)
   const [isDebugOpen, setIsDebugOpen] = useState(false)
@@ -173,6 +284,19 @@ const VoiceAssistant: React.FC = () => {
     return () => clearInterval(timer)
   }, [])
 
+  useEffect(() => {
+    if (!isActive) return
+    const startedAt = Date.now()
+    setCallSummary(prev => ({ ...prev, duration: '00:00' }))
+    const timer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000)
+      const mm = String(Math.floor(elapsed / 60)).padStart(2, '0')
+      const ss = String(elapsed % 60).padStart(2, '0')
+      setCallSummary(prev => ({ ...prev, duration: `${mm}:${ss}` }))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [isActive])
+
   const copyConversation = useCallback(() => {
     if (messages.length === 0) return
     const txt = messages.map(m => `${m.role === 'user' ? 'User' : 'AI'}: ${m.text}`).join('\n\n')
@@ -181,23 +305,63 @@ const VoiceAssistant: React.FC = () => {
     setTimeout(() => setShowCopyToast(false), 2500)
   }, [messages])
 
+  const handleSendToOwner = useCallback(async () => {
+    setSendStatus('sending')
+    try {
+      await sendSummaryToOwner(callSummary)
+      setSendStatus('sent')
+    } catch {
+      setSendStatus('error')
+    }
+  }, [callSummary])
+
+  const openEditSummary = useCallback(() => {
+    setEditDraft(callSummary)
+    setEditTagsInput(callSummary.tags.join(', '))
+    setIsEditingSummary(true)
+  }, [callSummary])
+
+  const saveEditSummary = useCallback((e: React.FormEvent) => {
+    e.preventDefault()
+    const parsedTags = editTagsInput
+      .split(',')
+      .map(t => t.trim())
+      .filter(Boolean)
+      .slice(0, 3)
+    const nextSummary = { ...editDraft, tags: parsedTags }
+    setCallSummary(nextSummary)
+    setHasSavedSummary(Boolean(nextSummary.name || nextSummary.phone || nextSummary.about || nextSummary.conclusion))
+    setSendStatus('idle')
+    setIsEditingSummary(false)
+  }, [editDraft, editTagsInput])
+
+  const clearAll = useCallback(() => {
+    setMessages([])
+    setCallSummary(EMPTY_SUMMARY)
+    setHasSavedSummary(false)
+    setIsHistoryOpen(false)
+    setSendStatus('idle')
+    setIsEditingSummary(false)
+  }, [])
 
   const wsRef = useRef<WebSocket | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const processorRef = useRef<ScriptProcessorNode | null>(null)
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
-  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const chatScrollRef = useRef<HTMLDivElement>(null)
   const isActiveRef = useRef(false)
+  const greetingDoneRef = useRef(false)
   const debugRef = useRef<string[]>([])
   const muteMicRef = useRef(false)
   const audioPlayerRef = useRef<StreamingAudioPlayer | null>(null)
-
-  // ── NEW: track current filler message id so we can replace it ──
   const fillerMsgIdRef = useRef<string | null>(null)
 
   useEffect(() => { isActiveRef.current = isActive }, [isActive])
-  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }) }, [messages, liveTranscript])
+  useEffect(() => {
+    const el = chatScrollRef.current
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }, [messages, liveTranscript])
   useEffect(() => { loadMicrophones() }, [])
 
   const loadMicrophones = async () => {
@@ -225,7 +389,6 @@ const VoiceAssistant: React.FC = () => {
     return id
   }, [])
 
-  // ── NEW: replace a filler message with the real response ──────────
   const replaceFillerMessage = useCallback((realText: string) => {
     if (fillerMsgIdRef.current) {
       setMessages(prev =>
@@ -243,9 +406,10 @@ const VoiceAssistant: React.FC = () => {
 
   const onAudioDone = useCallback(() => {
     addDebug('Playback finished')
+    greetingDoneRef.current = true
     muteMicRef.current = false
     setMicMuted(false)
-    setIsThinking(false)   // NEW: stop thinking animation
+    setIsThinking(false)
     setStatus('listening')
     wsRef.current?.send(JSON.stringify({ type: 'audio_done' }))
   }, [addDebug])
@@ -254,7 +418,7 @@ const VoiceAssistant: React.FC = () => {
     audioPlayerRef.current?.interrupt()
     muteMicRef.current = false
     setMicMuted(false)
-    setIsThinking(false)   // NEW: stop thinking animation on interrupt
+    setIsThinking(false)
   }, [])
 
   const handleWsMessage = useCallback(async (event: MessageEvent) => {
@@ -272,18 +436,16 @@ const VoiceAssistant: React.FC = () => {
 
         case 'status':
           setStatus(message.status as Status)
-
-          // ── NEW: show thinking animation when processing starts ──
           if (message.status === 'processing') {
             setIsThinking(true)
           }
-          // ── NEW: stop thinking animation when speaking starts ────
           if (message.status === 'speaking' || message.status === 'listening') {
             setIsThinking(false)
           }
           break
 
         case 'transcript':
+          if (message.text?.trim()) clearHangupCountdown()
           if (message.speech_final || message.is_final) {
             setLiveTranscript('')
             if (message.text?.trim()) addMessage('user', message.text)
@@ -293,11 +455,61 @@ const VoiceAssistant: React.FC = () => {
           break
 
         case 'ai_response':
-          // ── NEW: replace filler with real text, or add normally ──
           if (message.text) {
             replaceFillerMessage(message.text)
             setIsThinking(false)
+            const detectedLang = detectLanguageFromReply(message.text)
+            if (detectedLang) {
+              setCallSummary(prev => ({ ...prev, language: detectedLang }))
+            }
           }
+          break
+
+        case 'call_summary':
+          if (message.summary) {
+            const incoming = message.summary
+            setCallSummary(prev => ({
+              ...prev,
+              ...incoming,
+              tags: Array.isArray(incoming.tags)
+                ? incoming.tags.slice(0, 3)
+                : prev.tags,
+            }))
+            if (incoming.name || incoming.phone || incoming.about || incoming.conclusion) {
+              setHasSavedSummary(true)
+            }
+          }
+          break
+
+        case 'hangup_countdown': {
+          const secs = message.seconds || 0
+          clearHangupCountdown()
+          if (secs > 0) {
+            setHangupCountdown(secs)
+            hangupTimerRef.current = window.setInterval(() => {
+              setHangupCountdown(prev => {
+                if (prev === null || prev <= 1) {
+                  if (hangupTimerRef.current !== null) {
+                    window.clearInterval(hangupTimerRef.current)
+                    hangupTimerRef.current = null
+                  }
+                  return null
+                }
+                return prev - 1
+              })
+            }, 1000)
+          }
+          break
+        }
+
+        case 'call_ended':
+          clearHangupCountdown()
+          addDebug(
+            message.reason === 'inactivity'
+              ? 'Call ended (15s inactivity) — partial summary captured'
+              : 'Call ended automatically — summary captured'
+          )
+          closeConnectionRef.current()
           break
 
         case 'audio_chunk': {
@@ -322,7 +534,7 @@ const VoiceAssistant: React.FC = () => {
           if (message.is_final) {
             addDebug('Final chunk received — flushing to speaker')
             setStatus('speaking')
-            setIsThinking(false)   // NEW: stop thinking once audio arrives
+            setIsThinking(false)
             await audioPlayerRef.current?.flush()
           }
           break
@@ -332,7 +544,7 @@ const VoiceAssistant: React.FC = () => {
           addDebug(`Error: ${message.message}`)
           setError(message.message || 'Unknown error')
           setStatus('error')
-          setIsThinking(false)   // NEW: stop thinking on error
+          setIsThinking(false)
           muteMicRef.current = false
           setMicMuted(false)
           fillerMsgIdRef.current = null
@@ -343,7 +555,7 @@ const VoiceAssistant: React.FC = () => {
           break
       }
     } catch (err) { console.error('[WS]', err) }
-  }, [addMessage, addDebug, onAudioDone, replaceFillerMessage])
+  }, [addMessage, addDebug, onAudioDone, replaceFillerMessage, clearHangupCountdown])
 
   const connectWebSocket = useCallback((sessionId: string): Promise<void> => {
     return new Promise((resolve, reject) => {
@@ -416,13 +628,15 @@ const VoiceAssistant: React.FC = () => {
 
     const targetSampleRate = 16000
     let chunkCount = 0
+    let bargeFrames = 0
 
     processor.onaudioprocess = (e) => {
       const inputData = e.inputBuffer.getChannelData(0)
 
       let sumSq = 0
       for (let i = 0; i < inputData.length; i++) sumSq += inputData[i] * inputData[i]
-      setAudioLevel(Math.sqrt(sumSq / inputData.length))
+      const rms = Math.sqrt(sumSq / inputData.length)
+      setAudioLevel(rms)
 
       if (
         !wsRef.current ||
@@ -434,8 +648,19 @@ const VoiceAssistant: React.FC = () => {
       const outputLength = Math.round(inputData.length * resampleRatio)
 
       if (muteMicRef.current) {
-        wsRef.current.send(new Int16Array(outputLength).buffer)
-        return
+        if (!greetingDoneRef.current || rms < 0.03) {
+          bargeFrames = 0
+          return
+        }
+        bargeFrames++
+        if (bargeFrames < 16) return
+
+        bargeFrames = 0
+        muteMicRef.current = false
+        setMicMuted(false)
+        audioPlayerRef.current?.barge()
+        wsRef.current.send(JSON.stringify({ type: 'interrupt' }))
+        addDebug('Heard you over Priya — taking your answer')
       }
 
       const resampled = new Float32Array(outputLength)
@@ -471,15 +696,26 @@ const VoiceAssistant: React.FC = () => {
       isActiveRef.current = true
       setMessages([])
       setLiveTranscript('')
+      setCallSummary(EMPTY_SUMMARY)
+      setHasSavedSummary(false)
+      setIsHistoryOpen(false)
+      setSendStatus('idle')
+      clearHangupCountdown()
+      setIsEditingSummary(false)
       debugRef.current = []
       setDebugLog([])
       muteMicRef.current = false
       setMicMuted(false)
-      setIsThinking(false)           // NEW: reset thinking state
-      fillerMsgIdRef.current = null  // NEW: reset filler tracker
+      greetingDoneRef.current = false
+      setIsThinking(false)
+      fillerMsgIdRef.current = null
 
       if (audioPlayerRef.current) { audioPlayerRef.current.interrupt() }
-      audioPlayerRef.current = new StreamingAudioPlayer(onAudioDone)
+      audioPlayerRef.current = new StreamingAudioPlayer(onAudioDone, (msg) => {
+        addDebug(msg)
+        setError(msg)
+      })
+      await audioPlayerRef.current.prime()
 
       const sessionId = generateId()
       addDebug(`Session: ${sessionId}`)
@@ -488,7 +724,6 @@ const VoiceAssistant: React.FC = () => {
 
       setStatus('listening')
       wsRef.current?.send(JSON.stringify({ type: 'start' }))
-      // Opening message is now driven entirely by the backend stream
     } catch (err: any) {
       addDebug(`START FAILED: ${err.message}`)
       setError(err.message || 'Failed to start session')
@@ -496,14 +731,15 @@ const VoiceAssistant: React.FC = () => {
       setIsActive(false)
       isActiveRef.current = false
     }
-  }, [connectWebSocket, setupMicrophone, addMessage, addDebug, onAudioDone])
+  }, [connectWebSocket, setupMicrophone, addDebug, onAudioDone, clearHangupCountdown])
 
-  const stopSession = useCallback(() => {
+  const closeConnection = useCallback(() => {
     stopAudio()
+    clearHangupCountdown()
     isActiveRef.current = false
     setIsActive(false)
-    setIsThinking(false)           // NEW: reset thinking state
-    fillerMsgIdRef.current = null  // NEW: reset filler tracker
+    setIsThinking(false)
+    fillerMsgIdRef.current = null
 
     if (processorRef.current) {
       try { processorRef.current.disconnect() } catch (_) {}
@@ -523,8 +759,7 @@ const VoiceAssistant: React.FC = () => {
       audioCtxRef.current = null
     }
     if (wsRef.current) {
-      try { wsRef.current.send(JSON.stringify({ type: 'stop' })) } catch (_) {}
-      wsRef.current.close()
+      try { wsRef.current.close() } catch (_) {}
       wsRef.current = null
     }
     setStatus('idle')
@@ -532,18 +767,61 @@ const VoiceAssistant: React.FC = () => {
     setAudioLevel(0)
     setMicMuted(false)
     addDebug('Session stopped')
-  }, [stopAudio, addDebug])
+  }, [stopAudio, clearHangupCountdown, addDebug])
+
+  useEffect(() => { closeConnectionRef.current = closeConnection }, [closeConnection])
+
+  const stopSession = useCallback(() => {
+    stopAudio()
+    isActiveRef.current = false
+    setIsActive(false)
+    setIsThinking(false)
+    if (processorRef.current) {
+      try { processorRef.current.disconnect() } catch (_) {}
+      processorRef.current.onaudioprocess = null
+      processorRef.current = null
+    }
+    if (sourceRef.current) {
+      try { sourceRef.current.disconnect() } catch (_) {}
+      sourceRef.current = null
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop())
+      streamRef.current = null
+    }
+    if (audioCtxRef.current) {
+      try { audioCtxRef.current.close() } catch (_) {}
+      audioCtxRef.current = null
+    }
+
+    const ws = wsRef.current
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify({ type: 'stop' }))
+      } catch (_) {}
+      setTimeout(() => {
+        if (wsRef.current === ws) closeConnection()
+      }, 4000)
+    } else {
+      closeConnection()
+    }
+  }, [stopAudio, closeConnection])
 
   const interrupt = useCallback(() => {
     stopAudio()
-    fillerMsgIdRef.current = null   // NEW: clear filler on interrupt
-    setIsThinking(false)            // NEW: stop thinking on interrupt
+    clearHangupCountdown()
+    fillerMsgIdRef.current = null
+    setIsThinking(false)
     audioPlayerRef.current?.reset()
-    audioPlayerRef.current = new StreamingAudioPlayer(onAudioDone)
+    audioPlayerRef.current = new StreamingAudioPlayer(onAudioDone, (msg) => {
+      addDebug(msg)
+      setError(msg)
+    })
+    audioPlayerRef.current.prime()
     wsRef.current?.send(JSON.stringify({ type: 'interrupt' }))
     setStatus('listening')
     addDebug('Interrupted by user')
-  }, [stopAudio, addDebug, onAudioDone])
+  }, [stopAudio, clearHangupCountdown, addDebug, onAudioDone])
 
   useEffect(() => { return () => { stopSession() } }, [])
 
@@ -559,11 +837,71 @@ const VoiceAssistant: React.FC = () => {
     error:      { label: 'Error',         color: 'text-red-500',    dot: 'bg-red-500',    ring: 'ring-red-500/30' },
   }
 
-  const { label: statusLabel, color: statusColor, dot: statusDot, ring: statusRing } = statusConfig[status]
-  const levelWidth = Math.min(100, audioLevel * 800)
+  const { label: statusLabel } = statusConfig[status]
+
+  const historyBtnClass = isHistoryOpen
+    ? 'history-btn is-open'
+    : hasSavedSummary
+    ? 'history-btn is-glowing'
+    : 'history-btn'
 
   return (
-    <div className="min-h-screen bg-[#0B0F14] text-[#FDFBF7] flex overflow-hidden font-sans selection:bg-[#A7F3D0]/30">
+    <>
+      {showEntryGate && (
+        <EntryGateOverlay
+          onOpenReadme={() => {
+            setShowEntryGate(false)
+            setShowReadmeModal(true)
+          }}
+        />
+      )}
+
+      {showReadmeModal && (
+        <JudgeReadmeModal onClose={() => setShowReadmeModal(false)} />
+      )}
+
+      {showMicConfirm && (
+        <MicConfirmModal
+          onOpenReadmeNo={() => {
+            setShowMicConfirm(false)
+            setShowReadmeModal(true)
+          }}
+          onConfirmYes={() => {
+            setHasConfirmedReadme(true)
+            setShowMicConfirm(false)
+            if (!hasSelectedMic) {
+              setShowMicSelectModal(true)
+            } else {
+              startSession()
+            }
+          }}
+        />
+      )}
+
+      {showMicSelectModal && (
+        <MicSelectModal
+          onSelectFromDropdown={() => {
+            setShowMicSelectModal(false)
+            setIsMicDropdownOpen(true)
+          }}
+          onUseDefaultAndStart={() => {
+            setHasSelectedMic(true)
+            setShowMicSelectModal(false)
+            startSession()
+          }}
+        />
+      )}
+
+      {!showDatabasePage && (
+        <DemoFaqSidebar isOpen={isFaqOpen} onToggle={setIsFaqOpen} />
+      )}
+
+      {!showDatabasePage && (
+        <DemoFaqSidebar isOpen={isFaqOpen} onToggle={setIsFaqOpen} />
+      )}
+
+      {showDatabasePage && <CallDatabasePage onBack={closeDatabasePage} />}
+      <div className={`${showDatabasePage ? 'hidden' : 'flex'} min-h-screen bg-[#0B0F14] text-[#FDFBF7] overflow-hidden font-sans selection:bg-[#A7F3D0]/30`}>
       
       {/* ── Main Layout (Left: Core, Right: Debug Slide-out) ── */}
       <div className="flex-1 flex flex-col h-screen transition-all duration-300">
@@ -575,12 +913,49 @@ const VoiceAssistant: React.FC = () => {
               <Headphones size={20} />
             </div>
             <div>
-              <h1 className="text-sm font-semibold tracking-wide text-[#FDFBF7]">AI Voice Receptionist</h1>
+              <h1 className="water-title">JAAGRUTHSAI REDDY J P - AI VOICE RECEPTIONIST</h1>
               <p className="text-[12px] text-[#A7F3D0]/60 font-medium tracking-widest uppercase">System Online</p>
             </div>
           </div>
           
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
+            {/* Reopen Judge README anytime */}
+            <button
+              type="button"
+              onClick={() => setShowReadmeModal(true)}
+              className="hg-header-readme-btn"
+              title="Open Judge README Guide"
+            >
+              <BookOpen size={13} />
+              <span>README</span>
+            </button>
+
+            {/* Small icon-only button beside INFO to open the Call Database page */}
+            <button
+              type="button"
+              onClick={openDatabasePage}
+              className="p-2 rounded-full border border-[#1F2937] bg-[#111827] text-gray-400 hover:text-[#A7F3D0] hover:border-[#22e5d0]/50 hover:shadow-[0_0_14px_rgba(34,229,208,0.28)] transition-all"
+              title="Open Call Database"
+              aria-label="Open Call Database"
+            >
+              <Database size={15} />
+            </button>
+
+            {/* INFO button — stays unlit until call info saves, glows once saved */}
+            <button
+              type="button"
+              onClick={() => setIsHistoryOpen(prev => !prev)}
+              className={historyBtnClass}
+              title={isHistoryOpen ? 'Hide Call Summary' : 'Open Call Summary'}
+              aria-expanded={isHistoryOpen}
+            >
+              <User size={14} />
+              <span>INFO</span>
+              {hasSavedSummary && !isHistoryOpen && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[#22e5d0] animate-ping" />
+              )}
+            </button>
+
             <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-[12px] font-medium transition-colors ${
               status === 'idle' ? 'bg-[#111827] border-[#1F2937] text-gray-400' :
               status === 'connecting' ? 'bg-yellow-500/10 border-yellow-500/20 text-yellow-400' :
@@ -603,7 +978,7 @@ const VoiceAssistant: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto w-full max-w-4xl mx-auto px-4 py-8 flex flex-col gap-6">
+        <main className="flex-1 overflow-y-auto w-full max-w-5xl mx-auto px-4 py-5 flex flex-col gap-4">
           
           {/* ── Error Banner ── */}
           {error && (
@@ -614,7 +989,7 @@ const VoiceAssistant: React.FC = () => {
           )}
 
           {/* ── Top Controls ── */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 shrink-0">
             
             {/* Mic Dropdown */}
             <div className="relative">
@@ -636,7 +1011,7 @@ const VoiceAssistant: React.FC = () => {
               {isMicDropdownOpen && !isActive && (
                 <div className="absolute top-[calc(100%+8px)] left-0 w-full bg-[#111827] border border-[#1F2937] rounded-[10px] shadow-xl z-20 overflow-hidden py-1 animate-in fade-in slide-in-from-top-2 duration-200">
                   <button
-                    onClick={() => { setSelectedMicId('default'); setIsMicDropdownOpen(false) }}
+                    onClick={() => { setSelectedMicId('default'); setHasSelectedMic(true); setIsMicDropdownOpen(false) }}
                     className="w-full text-left px-4 py-2 text-sm text-gray-300 hover:bg-[#1F2937] hover:text-[#FDFBF7] transition-colors"
                   >
                     Default Microphone
@@ -644,7 +1019,7 @@ const VoiceAssistant: React.FC = () => {
                   {availableMics.map(mic => (
                     <button
                       key={mic.deviceId}
-                      onClick={() => { setSelectedMicId(mic.deviceId); setIsMicDropdownOpen(false) }}
+                      onClick={() => { setSelectedMicId(mic.deviceId); setHasSelectedMic(true); setIsMicDropdownOpen(false) }}
                       className="w-full text-left px-4 py-2 text-sm text-gray-300 hover:bg-[#1F2937] hover:text-[#FDFBF7] transition-colors truncate"
                     >
                       {mic.label || `Microphone ${mic.deviceId.slice(0, 8)}`}
@@ -656,8 +1031,8 @@ const VoiceAssistant: React.FC = () => {
             </div>
 
             {/* Voice Control Node */}
-            <div className="bg-[#111827] border border-[#A7F3D0]/30 shadow-[0_0_15px_rgba(167,243,208,0.15)] rounded-[14px] p-5 flex items-center justify-between relative overflow-hidden transition-shadow">
-              <div>
+            <div className="bg-[#111827] border border-[#A7F3D0]/30 shadow-[0_0_15px_rgba(167,243,208,0.15)] rounded-[14px] p-5 flex items-center justify-between gap-3 relative overflow-hidden transition-shadow">
+              <div className="min-w-0 flex-1">
                 <label className="block text-[11px] uppercase tracking-wider text-[#9CA3AF] mb-1 font-semibold">Connection Matrix</label>
                 <p className="text-sm font-medium text-[#FDFBF7] mb-2">
                   {!isActive && "System idle. Click to connect."}
@@ -666,12 +1041,41 @@ const VoiceAssistant: React.FC = () => {
                   {status === 'processing' && "Synthesizing response..."}
                   {status === 'speaking' && "AI speaking... interrupt anytime"}
                 </p>
+
                 {isActive && (
-                  <div className="w-32 bg-[#0B0F14] border border-[#1F2937] rounded-full h-1.5 overflow-hidden">
-                    <div 
-                      className="h-1.5 rounded-full transition-all duration-75 bg-[#A7F3D0]"
-                      style={{ width: `${micMuted ? 0 : Math.min(100, Math.max(5, audioLevel * 800))}%`, opacity: micMuted ? 0.3 : 1 }}
-                    />
+                  <div className="flex items-center gap-1.5 h-6" aria-label="Voice activity waveform">
+                    {[0.45, 0.8, 1.0, 0.75, 1.0, 0.7, 0.45].map((weight, idx) => {
+                      const aiTalking = status === 'speaking' || micMuted
+                      const thinking = status === 'processing' || status === 'connecting'
+                      const micHeight = Math.min(22, Math.max(4, Math.round(audioLevel * 320 * weight)))
+
+                      return (
+                        <span
+                          key={idx}
+                          className={`w-[4px] rounded-full transition-[height] duration-75 ${
+                            aiTalking
+                              ? 'bg-[#22e5d0] shadow-[0_0_8px_rgba(34,229,208,0.75)] sound-bar h-5'
+                              : thinking
+                              ? 'bg-[#a78bfa]/80 shadow-[0_0_6px_rgba(167,139,250,0.5)] animate-pulse'
+                              : 'bg-[#A7F3D0] shadow-[0_0_8px_rgba(62,180,137,0.6)]'
+                          }`}
+                          style={
+                            aiTalking
+                              ? { animationDelay: `${idx * 0.09}s` }
+                              : thinking
+                              ? { height: `${Math.round(8 + weight * 6)}px`, animationDelay: `${idx * 0.12}s` }
+                              : { height: `${micHeight}px` }
+                          }
+                        />
+                      )
+                    })}
+                  </div>
+                )}
+
+                {hangupCountdown !== null && (
+                  <div className="mt-2 inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-400/35 text-[11px] font-medium text-amber-200 animate-pulse">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
+                    <span>Ending call in {hangupCountdown}s — speak anytime to continue</span>
                   </div>
                 )}
               </div>
@@ -679,7 +1083,20 @@ const VoiceAssistant: React.FC = () => {
               <div className="relative flex items-center justify-center w-14 h-14">
                 {status === 'listening' && <div className="absolute inset-0 rounded-full border-2 border-[#A7F3D0]/60 shadow-[0_0_15px_#3EB489] blur-[1px] animate-[ping_2s_ease-out_infinite]" />}
                 <button
-                  onClick={() => { setMicBurst(true); setTimeout(() => setMicBurst(false), 400); isActive ? stopSession() : startSession(); }}
+                  onClick={() => {
+                    setIsFaqOpen(false)
+                    setMicBurst(true)
+                    setTimeout(() => setMicBurst(false), 400)
+                    if (isActive) {
+                      stopSession()
+                    } else if (!hasConfirmedReadme) {
+                      setShowMicConfirm(true)
+                    } else if (!hasSelectedMic) {
+                      setShowMicSelectModal(true)
+                    } else {
+                      startSession()
+                    }
+                  }}
                   disabled={status === 'connecting'}
                   className={`relative z-10 w-12 h-12 rounded-full flex items-center justify-center transition-all duration-300 disabled:opacity-50 ${micBurst ? "mic-burst" : ""} ${
                     isActive 
@@ -704,11 +1121,16 @@ const VoiceAssistant: React.FC = () => {
             .magic-box {
               position: relative;
               display: flex;
+              flex: 1 1 0;
+              min-height: 260px;
               width: 100%;
-              min-height: 380px;
               isolation: isolate;
-              margin-top: 0.5rem;
+              margin-top: 0.25rem;
               border-radius: 16px;
+            }
+            .magic-box.is-history-open {
+              flex: 0 0 auto;
+              min-height: 380px;
             }
             .poda-white, .poda-border, .poda-darkBorderBg, .poda-glow {
               height: 100%;
@@ -766,8 +1188,8 @@ const VoiceAssistant: React.FC = () => {
             @keyframes podaRotate4 { 100% { transform: translate(-50%, -50%) rotate(420deg); } }
             .m2 {
               position: relative;
-              width: 28px; /* Adapted from 20vmin */
-              height: 28px; /* Adapted from 20vmin */
+              width: 28px;
+              height: 28px;
               background: linear-gradient(135deg, #1e1e24 10%, #050505 60%);
               display: flex;
               align-items: center;
@@ -781,7 +1203,7 @@ const VoiceAssistant: React.FC = () => {
               display: inline-block;
               vertical-align: baseline;
               user-select: none;
-              font-size: 11px; /* Adapted from 5vmin */
+              font-size: 11px;
               color: white;
               background-image: linear-gradient(to right, #626262, #fff);
               -webkit-text-fill-color: transparent;
@@ -789,7 +1211,7 @@ const VoiceAssistant: React.FC = () => {
               font-weight: bold;
             }
             .m2::before, .m2::after {
-              --size: 4px; /* Adapted glow size */
+              --size: 4px;
               content: "";
               position: absolute;
               top: calc(var(--size) / -2);
@@ -809,7 +1231,7 @@ const VoiceAssistant: React.FC = () => {
             .m2::before {
               --size: 6px;
               z-index: -2;
-              filter: blur(3px); /* Adapted from 2vmin */
+              filter: blur(3px);
               animation: m2-blur-animation 3s ease-in-out alternate infinite;
             }
             @keyframes m2-blur-animation {
@@ -822,100 +1244,113 @@ const VoiceAssistant: React.FC = () => {
             }
           `}</style>
           
-          <div className="magic-box group">
+          <div className={`magic-box group ${isHistoryOpen ? 'is-history-open' : ''}`}>
             <div className="poda-glow"></div>
             <div className="poda-darkBorderBg"></div>
             <div className="poda-border"></div>
             <div className="poda-white"></div>
             
-            <div className="bg-[#111827] flex flex-col flex-1 relative z-10 overflow-hidden rounded-[14px] m-[1.5px]">
-              <div className="px-5 py-4 border-b border-[#1F2937] flex items-center justify-between bg-[#111827]">
-              <span className="text-sm font-semibold tracking-wide text-[#FDFBF7] flex items-center gap-4">
-                <div className="m2"><span className="logo">AI</span></div>
-                Live Thread
-              </span>
-              <div className="flex gap-2">
-                <button 
-                  onClick={copyConversation}
-                  disabled={messages.length === 0}
-                  className="px-3 py-1.5 rounded-md text-[12px] font-medium text-gray-400 hover:text-[#FDFBF7] hover:bg-[#1F2937] transition-all flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  {showCopyToast ? <CheckCircle2 size={13} className="text-[#A7F3D0]" /> : <ClipboardCopy size={13} />}
-                  {showCopyToast ? "Copied neatly ✨" : "Copy Log"}
-                </button>
-                {messages.length > 0 && (
-                  <button onClick={() => setMessages([])} className="px-3 py-1.5 rounded-md text-[12px] font-medium text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-all">Clear</button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
-              {messages.length === 0 && (
-                <div className="h-full flex flex-col items-center justify-center opacity-50 select-none">
-                  <Headphones size={32} className="mb-3 text-gray-600" />
-                  <p className="text-sm text-gray-400 font-medium tracking-wide">Ready when you are. Let's help someone smile today.</p>
+            <div className="bg-[#111827] flex flex-col flex-1 min-h-0 relative z-10 overflow-hidden rounded-[14px] m-[1.5px]">
+              <div className="px-5 py-4 border-b border-[#1F2937] flex items-center justify-between bg-[#111827] shrink-0">
+                <span className="text-sm font-semibold tracking-wide text-[#FDFBF7] flex items-center gap-4">
+                  <div className="m2"><span className="logo">AI</span></div>
+                  Live Thread
+                </span>
+                <div className="flex gap-2">
+                  <button 
+                    onClick={copyConversation}
+                    disabled={messages.length === 0}
+                    className="px-3 py-1.5 rounded-md text-[12px] font-medium text-gray-400 hover:text-[#FDFBF7] hover:bg-[#1F2937] transition-all flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {showCopyToast ? <CheckCircle2 size={13} className="text-[#A7F3D0]" /> : <ClipboardCopy size={13} />}
+                    {showCopyToast ? "Copied neatly ✨" : "Copy Log"}
+                  </button>
+                  {messages.length > 0 && (
+                    <button onClick={clearAll} className="px-3 py-1.5 rounded-md text-[12px] font-medium text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-all">Clear</button>
+                  )}
                 </div>
-              )}
+              </div>
 
-              {messages.map(msg => (
-                <div key={msg.id} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
-                  <div className={`max-w-[75%] rounded-[14px] px-4 py-3 text-[14px] leading-[1.6] shadow-sm border ${
-                    msg.role === 'user'
-                      ? 'bg-[#0A2540] text-[#FDFBF7] border-[#123b63] rounded-tr-sm'
-                      : msg.isFiller
-                      ? 'bg-[#111827] text-gray-400 italic border-[#1F2937] rounded-tl-sm'
-                      : 'bg-[#1F2937] text-gray-100 border-[#374151] rounded-tl-sm'
-                  }`}>
-                    {msg.isFiller ? (
-                      <span className="flex items-center gap-2">
-                        {msg.text}
-                        <span className="flex gap-[3px] ml-1">
-                          {[0, 1, 2].map(i => (
-                            <span key={i} className="w-[3px] h-[3px] rounded-full bg-gray-500 animate-[bounce_1s_infinite]" style={{ animationDelay: `${i * 0.15}s` }} />
-                          ))}
+              <div className={`thread-body ${isHistoryOpen ? 'is-history-open' : ''}`}>
+                <div className="thread-chat-col">
+                  <div className="thread-chat" ref={chatScrollRef}>
+                    {messages.length === 0 && (
+                      <div className="h-full flex flex-col items-center justify-center opacity-50 select-none">
+                        <Headphones size={32} className="mb-3 text-gray-600" />
+                        <p className="text-sm text-gray-400 font-medium tracking-wide">Ready when you are. Let's help someone smile today.</p>
+                      </div>
+                    )}
+
+                    {messages.map(msg => (
+                      <div key={msg.id} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                        <div className={`max-w-[80%] rounded-[14px] px-4 py-3 text-[14px] leading-[1.6] shadow-sm border ${
+                          msg.role === 'user'
+                            ? 'bg-[#0A2540] text-[#FDFBF7] border-[#123b63] rounded-tr-sm'
+                            : msg.isFiller
+                            ? 'bg-[#111827] text-gray-400 italic border-[#1F2937] rounded-tl-sm'
+                            : 'bg-[#1F2937] text-gray-100 border-[#374151] rounded-tl-sm'
+                        }`}>
+                          {msg.isFiller ? (
+                            <span className="flex items-center gap-2">
+                              {msg.text}
+                              <span className="flex gap-[3px] ml-1">
+                                {[0, 1, 2].map(i => (
+                                  <span key={i} className="w-[3px] h-[3px] rounded-full bg-gray-500 animate-[bounce_1s_infinite]" style={{ animationDelay: `${i * 0.15}s` }} />
+                                ))}
+                              </span>
+                            </span>
+                          ) : (
+                            msg.text
+                          )}
+                        </div>
+                        <span className="text-[10px] text-gray-600 font-medium mt-1.5 px-1">
+                          {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                         </span>
-                      </span>
-                    ) : (
-                      msg.text
+                      </div>
+                    ))}
+
+                    {isThinking && !messages.some(m => m.isFiller) && (
+                      <div className="flex justify-start">
+                        <div className="bg-[#111827] border border-[#1F2937] rounded-[14px] rounded-tl-sm px-4 py-3 text-[14px] flex items-center gap-3">
+                          <span className="text-gray-400">Processing</span>
+                          <span className="flex gap-1.5">
+                            {[0, 1, 2].map(i => (
+                              <span key={i} className="w-1.5 h-1.5 rounded-full bg-[#A7F3D0]/70 animate-[bounce_1.2s_infinite]" style={{ animationDelay: `${i * 0.2}s` }} />
+                            ))}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {liveTranscript && (
+                      <div className="flex justify-end">
+                        <div className="max-w-[80%] rounded-[14px] rounded-tr-sm px-4 py-3 bg-[#0A2540]/50 border border-[#0A2540] text-[14px] text-gray-300 italic flex items-center gap-3">
+                          {liveTranscript}
+                          <div className="flex gap-1 shrink-0">
+                            {[0, 1, 2].map(i => (
+                              <div key={i} className="w-1 h-1 rounded-full bg-[#A7F3D0]/50 animate-[bounce_1s_infinite]" style={{ animationDelay: `${i * 0.15}s` }} />
+                            ))}
+                          </div>
+                        </div>
+                      </div>
                     )}
                   </div>
-                  <span className="text-[10px] text-gray-600 font-medium mt-1.5 px-1">
-                    {msg.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                  </span>
                 </div>
-              ))}
 
-              {isThinking && !messages.some(m => m.isFiller) && (
-                <div className="flex justify-start">
-                  <div className="bg-[#111827] border border-[#1F2937] rounded-[14px] rounded-tl-sm px-4 py-3 text-[14px] flex items-center gap-3">
-                    <span className="text-gray-400">Processing</span>
-                    <span className="flex gap-1.5">
-                      {[0, 1, 2].map(i => (
-                        <span key={i} className="w-1.5 h-1.5 rounded-full bg-[#A7F3D0]/70 animate-[bounce_1.2s_infinite]" style={{ animationDelay: `${i * 0.2}s` }} />
-                      ))}
-                    </span>
-                  </div>
+                <div className={`cs-drawer ${isHistoryOpen ? 'open' : ''}`} aria-hidden={!isHistoryOpen}>
+                  <CallSummaryPanel
+                    summary={callSummary}
+                    status={sendStatus}
+                    live={isActive}
+                    onSend={handleSendToOwner}
+                    onEdit={openEditSummary}
+                  />
                 </div>
-              )}
-
-              {liveTranscript && (
-                <div className="flex justify-end">
-                  <div className="max-w-[75%] rounded-[14px] rounded-tr-sm px-4 py-3 bg-[#0A2540]/50 border border-[#0A2540] text-[14px] text-gray-300 italic flex items-center gap-3">
-                    {liveTranscript}
-                    <div className="flex gap-1 shrink-0">
-                      {[0, 1, 2].map(i => (
-                        <div key={i} className="w-1 h-1 rounded-full bg-[#A7F3D0]/50 animate-[bounce_1s_infinite]" style={{ animationDelay: `${i * 0.15}s` }} />
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-              <div ref={messagesEndRef} />
+              </div>
             </div>
           </div>
-        </div>
           
-          <div className="text-center mt-10 pb-6 w-full">
+          <div className={`text-center w-full shrink-0 ${isHistoryOpen ? 'mt-4 pb-4' : 'mt-1 pb-1'}`}>
             <p className={`text-[12px] font-bold tracking-widest transition-all duration-1000 ${
               quoteIdx % 4 === 0 ? 'text-[#3EB489] drop-shadow-[0_0_8px_#3EB489]' :
               quoteIdx % 4 === 1 ? 'text-[#FF00FF] drop-shadow-[0_0_8px_#FF00FF]' :
@@ -926,6 +1361,106 @@ const VoiceAssistant: React.FC = () => {
 
         </main>
       </div>
+
+      {/* ── Edit Call Summary Modal ── */}
+      {isEditingSummary && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={saveEditSummary}
+            className="w-full max-w-md rounded-2xl bg-[#0e1c27] border border-[#22e5d0]/35 p-5 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              <h2 className="text-sm font-semibold text-[#f4f8fd]">Edit Call Summary</h2>
+              <button
+                type="button"
+                onClick={() => setIsEditingSummary(false)}
+                className="text-gray-400 hover:text-white text-sm"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[10px] uppercase tracking-wider text-[#8ea0bb] mb-1">Name</label>
+                <input
+                  value={editDraft.name}
+                  onChange={e => setEditDraft(d => ({ ...d, name: e.target.value }))}
+                  className="w-full rounded-lg bg-[#0a111f] border border-white/10 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#22e5d0]"
+                  placeholder="Caller name"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] uppercase tracking-wider text-[#8ea0bb] mb-1">Phone</label>
+                <input
+                  value={editDraft.phone}
+                  onChange={e => setEditDraft(d => ({ ...d, phone: e.target.value }))}
+                  className="w-full rounded-lg bg-[#0a111f] border border-white/10 px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-[#22e5d0]"
+                  placeholder="+91 98765 43210"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] uppercase tracking-wider text-[#8ea0bb] mb-1">Language</label>
+              <input
+                value={editDraft.language}
+                onChange={e => setEditDraft(d => ({ ...d, language: e.target.value }))}
+                className="w-full rounded-lg bg-[#0a111f] border border-white/10 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#22e5d0]"
+                placeholder="తెలుగు / English"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] uppercase tracking-wider text-[#8ea0bb] mb-1">About</label>
+              <textarea
+                rows={2}
+                value={editDraft.about}
+                onChange={e => setEditDraft(d => ({ ...d, about: e.target.value }))}
+                className="w-full rounded-lg bg-[#0a111f] border border-white/10 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#22e5d0]"
+                placeholder="What the caller asked about"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] uppercase tracking-wider text-[#5eead4] mb-1">Conclusion</label>
+              <textarea
+                rows={2}
+                value={editDraft.conclusion}
+                onChange={e => setEditDraft(d => ({ ...d, conclusion: e.target.value }))}
+                className="w-full rounded-lg bg-[#0a111f] border border-[#22e5d0]/30 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#22e5d0]"
+                placeholder="Outcome & next step"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] uppercase tracking-wider text-[#8ea0bb] mb-1">Tags (max 3, comma-separated)</label>
+              <input
+                value={editTagsInput}
+                onChange={e => setEditTagsInput(e.target.value)}
+                className="w-full rounded-lg bg-[#0a111f] border border-white/10 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#22e5d0]"
+                placeholder="Enquiry, Callback, Positive"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsEditingSummary(false)}
+                className="px-3.5 py-2 rounded-lg text-xs text-gray-300 border border-white/10 hover:bg-white/5"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#25d366] text-[#052e16] hover:brightness-110"
+              >
+                Save Summary
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* ── Debug Drawer ── */}
       <div className={`fixed top-0 right-0 h-full w-80 bg-[#0B0F14] border-l border-[#1F2937] shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] z-50 flex flex-col ${isDebugOpen ? 'translate-x-0' : 'translate-x-full'}`}>
@@ -958,6 +1493,7 @@ const VoiceAssistant: React.FC = () => {
       </div>
 
     </div>
+    </>
   )
 }
 

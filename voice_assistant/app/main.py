@@ -18,15 +18,43 @@ import base64
 
 # CRITICAL: load .env BEFORE importing services that read env vars at module level
 load_dotenv()  # CWD-relative
-load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), "..", "..", ".env"))  # relative from voice_assistant/app/
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
 
-from voice_assistant.app.services.llm import llm_service
+from voice_assistant.app.services.llm import llm_service, clip_spoken_reply, reply_was_cut
 from voice_assistant.app.services.tts import tts_service
 from voice_assistant.app.services.audio_stream import AudioStreamManager
-from voice_assistant.app.services.stt import STTService   # Deepgram Nova-2 streaming
+from voice_assistant.app.services.stt import STTService
+from voice_assistant.app.services.call_summary import extract_call_summary, is_closing_reply
+from voice_assistant.app.services.call_db import save_call_record, list_calls, delete_call
+from voice_assistant.app.services.rag import rag_service
 from voice_assistant.app.api.llm_stream import router as llm_stream_router
+from voice_assistant.app.languages import (
+    LANG_NAMES,
+    LANGUAGE_FILLERS,
+    CONFIRM,
+    SWITCH_ACK,
+    RETRY,
+    UNSUPPORTED,
+    CLARIFY_HI_MR,
+    resolve_language_choice,
+    detect_language_switch,
+)
+from voice_assistant.app.phone_parser import is_asking_for_phone, process_phone_turn
 
 FILLER_AUDIO_CACHE = {}  # Global cache to eliminate filler TTS latency
+AUTO_HANGUP_DELAY_SEC = 3.0
+INACTIVITY_TIMEOUT_SEC = 15.0
+
+INACTIVITY_FAREWELLS = {
+    "en": "Thank you, your call has ended.",
+    "hi": "धन्यवाद, आपकी कॉल समाप्त हो गई है।",
+    "te": "ధన్యవాదాలు, మీ కాల్ ముగిసింది.",
+    "ta": "நன்றி, உங்கள் அழைப்பு முடிந்துவிட்டது.",
+    "kn": "ಧನ್ಯವಾದಗಳು, ನಿಮ್ಮ ಕರೆ ಮುಗಿದಿದೆ.",
+    "mr": "धन्यवाद, तुमचा कॉल समाप्त झाला आहे.",
+    "bn": "ধন্যবাদ, আপনার কলটি শেষ হয়েছে।",
+}
+
 
 def safe_print(*args, **kwargs):
     try:
@@ -36,16 +64,39 @@ def safe_print(*args, **kwargs):
         pass
 
 
-app = FastAPI(title="AI Voice Receptionist", version="2.1.0")
+IS_PROD = os.getenv("ENV", "development").lower() == "production"
+ALLOWED_ORIGINS = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+    if o.strip()
+]
+
+app = FastAPI(
+    title="AI Voice Receptionist",
+    version="2.1.0",
+    docs_url=None if IS_PROD else "/docs",
+    redoc_url=None if IS_PROD else "/redoc",
+    openapi_url=None if IS_PROD else "/openapi.json",
+)
 app.include_router(llm_stream_router, prefix="/api")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Content-Type", "Authorization"],
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(self)"
+    return response
 
 
 class ConversationSession:
@@ -53,6 +104,7 @@ class ConversationSession:
         self.websocket = websocket
         self.session_id = session_id
         self.conversation_history: List[Dict[str, str]] = []
+        self.full_transcript: List[Dict[str, str]] = []  # Never truncated; used for post-call summary
         self.audio_manager = AudioStreamManager()
         self.is_processing = False
         self.processing_lock = asyncio.Lock()
@@ -63,12 +115,202 @@ class ConversationSession:
         self.is_twilio = False
         self.audio_encoding = "linear16"
         self.sample_rate = 16000
+        self.tts_sample_rate = 24000
         self.audio_container = None
+        self.stt_service = None
 
-        # Short echo cooldown after AI stops speaking
-        self.ECHO_COOLDOWN = 0.6
+        self.awaiting_language = True
+        self.preferred_language: Optional[str] = None
+
+        self.ECHO_COOLDOWN = 0.25
         self.ai_stopped_at: float = 0.0
         self.interrupted_at: float = 0.0
+        self.pending_utterance = ""
+        self._speak_watchdog: Optional[asyncio.Task] = None
+
+        self.phone_buffer = ""
+        self.collected_phone: Optional[str] = None
+        self.stt_phone_mode = False
+
+        # Post-call summary + 3-second cancelable auto-hangup state
+        self._pending_hangup = False
+        self._hangup_task: Optional[asyncio.Task] = None
+        self._summary_task: Optional[asyncio.Task] = None
+        self._latest_summary: Optional[Dict[str, object]] = None
+        self._inactivity_task: Optional[asyncio.Task] = None
+        self.started_at: float = time.time()
+        self._ending_on_inactivity = False
+        self._audio_done_event = asyncio.Event()
+
+    def _record_turn(self, role: str, content: str):
+        if content and content.strip():
+            self.full_transcript.append({"role": role, "content": content.strip()})
+
+    def _cancel_pending_hangup(self, reason: str = ""):
+        """If the caller speaks during the 3-second closing window, cancel hangup and resume."""
+        was_pending = self._pending_hangup or (self._hangup_task and not self._hangup_task.done())
+        if was_pending:
+            safe_print(f"[Call End] Auto-hangup canceled ({reason}) — resuming conversation")
+            if reason != "cleanup":
+                try:
+                    asyncio.create_task(
+                        self.send_message({"type": "hangup_countdown", "seconds": 0})
+                    )
+                except RuntimeError:
+                    pass
+        self._pending_hangup = False
+        if self._hangup_task and not self._hangup_task.done():
+            self._hangup_task.cancel()
+        self._hangup_task = None
+
+    def _start_summary_generation(self):
+        """Kick off post-call summary extraction in the background while Priya says goodbye."""
+        if self._summary_task and not self._summary_task.done():
+            self._summary_task.cancel()
+        snapshot = list(self.full_transcript)
+
+        async def _run():
+            try:
+                summary = await extract_call_summary(
+                    llm_service=llm_service,
+                    full_transcript=snapshot,
+                    preferred_language=self.preferred_language,
+                    known_phone=self.collected_phone,
+                )
+                self._latest_summary = summary
+                return summary
+            except Exception as e:
+                safe_print(f"[Summary] Background extraction error: {e}")
+                return {}
+
+        self._summary_task = asyncio.create_task(_run())
+
+    def _cancel_inactivity_timer(self):
+        if self._inactivity_task and not self._inactivity_task.done():
+            self._inactivity_task.cancel()
+        self._inactivity_task = None
+
+    def _arm_inactivity_timer(self):
+        """Speak a closing line and return partial details if the caller stays silent for 15 seconds."""
+        self._cancel_inactivity_timer()
+        if self._pending_hangup or self._ending_on_inactivity or self.ai_speaking or self.is_processing:
+            return
+
+        async def _timeout():
+            try:
+                await asyncio.sleep(INACTIVITY_TIMEOUT_SEC)
+                if (
+                    self.ai_speaking
+                    or self.is_processing
+                    or self._pending_hangup
+                    or self._ending_on_inactivity
+                    or self.transcript_buffer.strip()
+                ):
+                    return
+                safe_print(f"[Call End] No speech for {INACTIVITY_TIMEOUT_SEC:.0f}s — speaking farewell")
+                self._ending_on_inactivity = True
+                self.ai_speaking = True
+                self._audio_done_event.clear()
+
+                has_user_turn = any(m.get("role") == "user" for m in self.full_transcript)
+                summary_task = (
+                    asyncio.create_task(self._finalize_and_push_summary(ended_reason="inactivity"))
+                    if has_user_turn
+                    else None
+                )
+
+                farewell = INACTIVITY_FAREWELLS.get(
+                    self.preferred_language or "en", INACTIVITY_FAREWELLS["en"]
+                )
+                await self.send_message({"type": "ai_response", "text": farewell})
+                await self.send_status("speaking")
+                sent = await self._tts_chunk(farewell)
+
+                if sent:
+                    if self.is_twilio:
+                        await asyncio.sleep(3.0)
+                    else:
+                        try:
+                            await asyncio.wait_for(self._audio_done_event.wait(), timeout=6.0)
+                        except asyncio.TimeoutError:
+                            pass
+
+                if summary_task:
+                    try:
+                        await asyncio.wait_for(summary_task, timeout=8.0)
+                    except Exception:
+                        pass
+
+                self.ai_speaking = False
+                await self.send_message({"type": "call_ended", "reason": "inactivity"})
+            except asyncio.CancelledError:
+                pass
+
+        self._inactivity_task = asyncio.create_task(_timeout())
+
+    async def _finalize_and_push_summary(self, ended_reason: str = "completed"):
+        """Ensure summary extraction finishes and send the populated Call Summary to the UI."""
+        if not self.full_transcript:
+            return
+        summary = None
+        if ended_reason == "completed" and self._summary_task:
+            try:
+                summary = await asyncio.wait_for(self._summary_task, timeout=8.0)
+            except Exception:
+                summary = self._latest_summary
+        if not summary:
+            summary = await extract_call_summary(
+                llm_service=llm_service,
+                full_transcript=list(self.full_transcript),
+                preferred_language=self.preferred_language,
+                known_phone=self.collected_phone,
+                ended_reason=ended_reason,
+            )
+        if summary:
+            elapsed = max(0, int(time.time() - self.started_at))
+            duration_str = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
+            summary["duration"] = duration_str
+            try:
+                saved = save_call_record(
+                    session_id=self.session_id,
+                    summary=summary,
+                    duration=duration_str,
+                    ended_reason=ended_reason,
+                )
+                summary["call_number"] = saved["call_number"]
+                summary["call_date"] = saved["call_date"]
+                summary["call_time"] = saved["call_time"]
+                safe_print(
+                    f"[DB] Saved Call #{saved['call_number']} ({saved['call_date']} {saved['call_time']})"
+                )
+            except Exception as db_err:
+                safe_print(f"[DB] Save error: {db_err}")
+
+            self._latest_summary = summary
+            await self.send_message({"type": "call_summary", "summary": summary})
+            safe_print(f"[Summary] Pushed final Call Summary ({ended_reason}): {summary}")
+
+    def _schedule_hangup(self, delay: float = AUTO_HANGUP_DELAY_SEC):
+        """Wait 3 seconds after closing audio finishes; if caller stays silent, push summary and end call."""
+        if self._hangup_task and not self._hangup_task.done():
+            self._hangup_task.cancel()
+
+        async def _countdown():
+            try:
+                safe_print(f"[Call End] Waiting {delay:.1f}s before ending call (caller can still speak)...")
+                await self.send_message({"type": "hangup_countdown", "seconds": int(round(delay))})
+                await asyncio.sleep(delay)
+                if not self._pending_hangup or self.is_processing or self.ai_speaking or self.transcript_buffer.strip():
+                    return
+                safe_print("[Call End] Countdown finished — pushing summary and ending call")
+                self._pending_hangup = False
+                await self.send_message({"type": "hangup_countdown", "seconds": 0})
+                await self._finalize_and_push_summary()
+                await self.send_message({"type": "call_ended", "reason": "completed"})
+            except asyncio.CancelledError:
+                pass
+
+        self._hangup_task = asyncio.create_task(_countdown())
 
     async def send_message(self, message: dict):
         try:
@@ -86,20 +328,28 @@ class ConversationSession:
                 on_transcript=self.on_transcript,
                 on_utterance_end=self.on_utterance_end,
                 encoding=self.audio_encoding,
-                sample_rate=self.sample_rate
+                sample_rate=self.sample_rate,
+                languages=["en"],
+                keyterms=["English", "Hindi", "Tamil", "Telugu", "Kannada", "Marathi", "Bengali"],
             )
         except Exception as e:
             safe_print(f"[Session] STT background init failed: {e}")
             await self.send_message(self.audio_manager.create_error_message(f"STT Connection Failed: {e}"))
 
     async def on_transcript(self, text: str, is_final: bool, speech_final: bool):
-        # Clean text: remove characters that confuse the LLM during digit counting
         text = text.replace("(", "").replace(")", "").replace("-", "").replace(",", "")
-        
+
         if self.ai_speaking:
             return
 
-        # Echo cooldown: ignore transcripts right after AI finishes
+        stripped = text.strip()
+        if not stripped or (len(stripped) == 1 and not stripped.isdigit()) or stripped.lower() in {
+            "um", "uh", "ah", "oh", "hmm", "hm", "mhm", "mm",
+        }:
+            if is_final or speech_final:
+                safe_print(f"[Noise filter] Ignored noise: '{stripped}'")
+            return
+
         now = time.time()
         if self.ai_stopped_at > 0 and (now - self.ai_stopped_at) < self.ECHO_COOLDOWN:
             safe_print(f"[Echo filter] Ignored: '{text}'")
@@ -107,56 +357,215 @@ class ConversationSession:
         if self.interrupted_at > 0 and (now - self.interrupted_at) < self.ECHO_COOLDOWN:
             return
 
-        if speech_final and text.strip():
-            self.transcript_buffer += " " + text
-            # Treat as interim so it updates the live bubble but doesn't double-post
-            await self.send_message(
-                self.audio_manager.create_transcript_message(self.transcript_buffer.strip(), False, False)
-            )
-        elif is_final and text.strip():
-            self.transcript_buffer += " " + text
+        # Caller spoke -> cancel inactivity timeout (and any 3-second closing countdown)
+        self._cancel_inactivity_timer()
+        if self._pending_hangup:
+            self._cancel_pending_hangup("caller spoke")
+
+        if (speech_final or is_final) and text.strip():
+            self._merge_transcript(text)
             await self.send_message(
                 self.audio_manager.create_transcript_message(self.transcript_buffer.strip(), False, False)
             )
         elif text.strip():
-            # Interim — show live in UI
             current_live = (self.transcript_buffer + " " + text).strip()
             await self.send_message(
                 self.audio_manager.create_transcript_message(current_live, False, False)
             )
 
-    async def on_utterance_end(self):
-        if self.ai_speaking:
+    def _merge_transcript(self, text: str):
+        """Deepgram resends the phrase as it grows. Don't paste it on twice."""
+        piece = text.strip()
+        buf = self.transcript_buffer.strip()
+        if not buf or piece.startswith(buf) or buf in piece:
+            self.transcript_buffer = piece
+        elif piece in buf:
             return
-        if self.transcript_buffer.strip() and not self.is_processing:
-            self.is_processing = True   # guard immediately to prevent double-fire
-            text = self.transcript_buffer.strip()
-            self.transcript_buffer = ""
-            await self.send_message(
-                self.audio_manager.create_transcript_message(text, True, True)
-            )
-            asyncio.create_task(self.process_user_input(text))
+        else:
+            self.transcript_buffer = f"{buf} {piece}"
 
-    async def process_user_input(self, user_text: str):
+    async def on_utterance_end(self):
+        text = self.transcript_buffer.strip()
+        if not text:
+            await self.send_message(self.audio_manager.create_transcript_message("", True, True))
+            return
+        if self._pending_hangup:
+            self._cancel_pending_hangup("new utterance")
+        if self.ai_speaking or self.is_processing:
+            self.pending_utterance = text
+            self.transcript_buffer = ""
+            safe_print(f"[Turn] Held until the line is free: '{text}'")
+            return
+        self.transcript_buffer = ""
+        await self._dispatch_utterance(text)
+
+    async def _dispatch_utterance(self, text: str):
+        self._cancel_inactivity_timer()
+        self._cancel_pending_hangup("dispatching new turn")
+        self.is_processing = True
+        await self.send_message(
+            self.audio_manager.create_transcript_message(text, True, True)
+        )
+        if self.awaiting_language:
+            asyncio.create_task(self.handle_language_choice(text))
+        else:
+            switch_to = detect_language_switch(text)
+            if switch_to and switch_to != self.preferred_language:
+                self._record_turn("user", text)
+                asyncio.create_task(self.switch_language(switch_to))
+            else:
+                asyncio.create_task(
+                    self.process_user_input(text, language_code=self.preferred_language)
+                )
+
+    def _take_pending(self) -> str:
+        pending = (self.pending_utterance or "").strip()
+        self.pending_utterance = ""
+        return pending
+
+    async def _run_pending(self):
+        pending = self._take_pending()
+        if pending and not self.ai_speaking and not self.is_processing:
+            safe_print(f"[Turn] Running held phrase: '{pending}'")
+            await self._dispatch_utterance(pending)
+
+    async def handle_language_choice(self, user_text: str):
+        """First turn: lock the call to a supported language, or say we can't."""
+        choice = {"kind": "", "code": None, "passthrough": False}
         async with self.processing_lock:
-            if not user_text.strip() or len(user_text.strip()) < 2:
-                self.is_processing = False   # reset guard set by caller
+            try:
+                self._record_turn("user", user_text)
+                choice = resolve_language_choice(user_text)
+                kind = choice["kind"]
+                code = choice["code"]
+                safe_print(f"[Language] '{user_text}' → {kind} {code or ''}")
+
+                if kind == "chosen" and code:
+                    self.preferred_language = code
+                    self.awaiting_language = False
+                    tts_service.set_language(code)
+                    await self._lock_stt_language(code)
+                    if choice["passthrough"]:
+                        await self._speak_direct(SWITCH_ACK[code])
+                    else:
+                        await self._speak_direct(CONFIRM[code])
+                elif kind == "unsupported":
+                    await self._speak_direct(UNSUPPORTED)
+                elif kind == "clarify":
+                    await self._speak_direct(CLARIFY_HI_MR)
+                else:
+                    await self._speak_direct(RETRY)
+            except Exception as e:
+                safe_print(f"[Language] Error: {e}")
+                self.ai_speaking = False
+                await self.send_message(self.audio_manager.create_error_message(str(e)))
+            finally:
+                self.is_processing = False
+
+        if (
+            choice["kind"] == "chosen"
+            and choice["passthrough"]
+            and self.preferred_language
+        ):
+            await self.process_user_input(user_text, language_code=self.preferred_language)
+        else:
+            await self._run_pending()
+
+    async def switch_language(self, code: str):
+        async with self.processing_lock:
+            try:
+                self.preferred_language = code
+                self.awaiting_language = False
+                tts_service.set_language(code)
+                await self._lock_stt_language(code)
+                await self._speak_direct(SWITCH_ACK[code])
+                safe_print(f"[Language] Switched to {code}")
+            except Exception as e:
+                safe_print(f"[Language] Switch error: {e}")
+                await self.send_message(self.audio_manager.create_error_message(str(e)))
+            finally:
+                self.is_processing = False
+        await self._run_pending()
+
+    async def _lock_stt_language(self, code: str):
+        if not self.stt_service:
+            return
+        try:
+            await self.stt_service.reconnect([code], phone_mode=False)
+            self.stt_phone_mode = False
+            safe_print(f"[STT] Locked to {LANG_NAMES.get(code, code)}")
+        except Exception as e:
+            safe_print(f"[STT] Could not lock language, keeping previous session: {e}")
+
+    async def _set_stt_phone_mode(self, enabled: bool):
+        if not self.stt_service or self.stt_phone_mode == enabled:
+            return
+        base_lang = self.preferred_language
+        if enabled:
+            langs = [base_lang, "en"] if (base_lang and base_lang != "en") else ["en"]
+        else:
+            langs = [base_lang] if base_lang else None
+        try:
+            await self.stt_service.reconnect(langs, phone_mode=enabled)
+            self.stt_phone_mode = enabled
+            safe_print(f"[STT] Phone mode {'ON' if enabled else 'OFF'}")
+        except Exception as e:
+            safe_print(f"[STT] Phone mode switch failed: {e}")
+
+    async def _speak_direct(self, text: str):
+        self.ai_speaking = True
+        self.audio_manager.start_speaking()
+        await self.send_status("speaking")
+        await self.send_message(self.audio_manager.create_response_message(text))
+        self.conversation_history.append({"role": "assistant", "content": text})
+        self._record_turn("assistant", text)
+        try:
+            await self._tts_chunk(text)
+        finally:
+            self.audio_manager.stop_speaking()
+            self.audio_manager.reset_interrupt()
+            if self.is_twilio:
+                self.ai_speaking = False
+                self.ai_stopped_at = time.time()
+            else:
+                self._arm_speak_watchdog()
+
+    async def process_user_input(self, user_text: str, language_code: str = None):
+        async with self.processing_lock:
+            if not user_text.strip():
+                self.is_processing = False
                 return
 
             self.is_processing = True
-            safe_print(f"[User] {user_text}")
+            language_name = LANG_NAMES.get(language_code or "", "")
+            if language_name:
+                safe_print(f"[User] ({language_name}) {user_text}")
+            else:
+                safe_print(f"[User] {user_text}")
 
             try:
                 await self.send_status("processing", transcript=user_text)
 
-                # Use streaming pipeline: first sentence plays while LLM generates rest
-                full_response = await self._stream_llm_tts_pipeline(user_text)
+                full_response = await self._stream_llm_tts_pipeline(
+                    user_text, language_name=language_name or None
+                )
                 safe_print(f"[AI] {full_response}")
 
                 self.conversation_history.append({"role": "user", "content": user_text})
                 self.conversation_history.append({"role": "assistant", "content": full_response})
                 if len(self.conversation_history) > 20:
                     self.conversation_history = self.conversation_history[-20:]
+
+                self._record_turn("user", user_text)
+                self._record_turn("assistant", full_response)
+
+                # Closing thank-you detected -> extract full summary now and arm 3-second auto-hangup
+                if is_closing_reply(full_response):
+                    safe_print("[Call End] Closing reply detected — generating post-call summary")
+                    self._pending_hangup = True
+                    self._start_summary_generation()
+                    if self.is_twilio or not self.ai_speaking:
+                        self._schedule_hangup(AUTO_HANGUP_DELAY_SEC)
 
                 await self.send_status("listening")
 
@@ -166,19 +575,26 @@ class ConversationSession:
                 await self.send_message(self.audio_manager.create_error_message(str(e)))
             finally:
                 self.is_processing = False
+        await self._run_pending()
 
-
-    async def _stream_llm_tts_pipeline(self, user_text: str) -> str:
+    async def _stream_llm_tts_pipeline(self, user_text: str, language_name: str = None) -> str:
         self.ai_speaking = True
         self.audio_manager.start_speaking()
         await self.send_status("processing")
 
-        # 1. Determine which of the 7 sets to use for THIS question
+        # 1. Rotate filler phrases every turn so Priya never repeats "One moment."
         from voice_assistant.app.constants import FILLER_SETS, FILLER_FIRST_TRIGGER, FILLER_INTERVAL
-        current_set = FILLER_SETS[self.question_count % len(FILLER_SETS)]
+        turn_num = self.question_count
         self.question_count += 1
 
-        # 2. Define the background timer task for fillers
+        if self.preferred_language and self.preferred_language != "en" and self.preferred_language in LANGUAGE_FILLERS:
+            base_set = LANGUAGE_FILLERS[self.preferred_language]
+            offset = turn_num % len(base_set)
+            current_set = base_set[offset:] + base_set[:offset]
+        else:
+            current_set = FILLER_SETS[turn_num % len(FILLER_SETS)]
+
+        # 2. Background filler timer (only fires if reply genuinely takes > FILLER_FIRST_TRIGGER)
         async def filler_timer():
             try:
                 await asyncio.sleep(FILLER_FIRST_TRIGGER)
@@ -188,72 +604,218 @@ class ConversationSession:
                     await asyncio.sleep(FILLER_INTERVAL)
                     idx += 1
             except asyncio.CancelledError:
-                pass # Main stream canceled us
+                pass
 
         timer_task = asyncio.create_task(filler_timer())
 
-        full_response = ""
-        sentence_buf = ""
-        ENDERS = {'.', '!', '?'}
+        t_start = time.perf_counter()
+        t_first_token: Optional[float] = None
+        t_first_sentence: Optional[float] = None
+        t_first_audio: Optional[float] = None
+
+        raw_response = ""
+        spoken = ""
+        ENDERS = {'.', '!', '?', '।'}
+        CLAUSE_ENDERS = {',', ':', ';'}
+        first_queued = False
         first_audio_sent = False
+        stopped_early = False
 
-        try:
-            # 3. Stream LLM tokens directly
-            async for token in llm_service.get_response_stream(self.conversation_history, user_text):
-                if self.audio_manager.is_interrupted:
-                    break
-                full_response += token
-                sentence_buf += token
+        tts_queue: asyncio.Queue = asyncio.Queue()
 
-                # If sentence complete
-                if sentence_buf.rstrip() and sentence_buf.rstrip()[-1] in ENDERS and len(sentence_buf.strip()) > 8:
+        async def tts_worker():
+            nonlocal first_audio_sent, t_first_audio
+            while True:
+                sentence = await tts_queue.get()
+                try:
+                    if sentence is None:
+                        return
+                    if self.audio_manager.is_interrupted:
+                        continue
                     if not first_audio_sent:
                         await self.send_status("speaking")
-
-                    await self._tts_chunk(sentence_buf.strip())
-                    sentence_buf = ""
-
-                    if not first_audio_sent:
-                        timer_task.cancel()
+                    sent = await self._tts_chunk(sentence)
+                    if sent and not first_audio_sent:
                         first_audio_sent = True
+                        t_first_audio = time.perf_counter()
+                finally:
+                    tts_queue.task_done()
 
-            # Any remaining text
-            if sentence_buf.strip() and not self.audio_manager.is_interrupted:
-                if not first_audio_sent:
-                    await self.send_status("speaking")
-                await self._tts_chunk(sentence_buf.strip())
-                if not first_audio_sent:
-                    timer_task.cancel()
-                    first_audio_sent = True
+        worker_task = asyncio.create_task(tts_worker())
+
+        def queue_sentence(sentence_text: str):
+            nonlocal t_first_sentence, first_queued
+            first_queued = True
+            if t_first_sentence is None:
+                t_first_sentence = time.perf_counter()
+            timer_task.cancel()
+            tts_queue.put_nowait(sentence_text)
+
+        try:
+            llm_user_text = user_text
+            last_ai = next(
+                (m["content"] for m in reversed(self.conversation_history) if m["role"] == "assistant"),
+                "",
+            )
+            asking_phone = is_asking_for_phone(last_ai) and not self.collected_phone
+            phone_note, self.phone_buffer, confirmed_phone = process_phone_turn(
+                user_text, self.phone_buffer, asking_phone
+            )
+            if confirmed_phone:
+                self.collected_phone = confirmed_phone
+                safe_print(f"[Phone Parser] Confirmed: {confirmed_phone}")
+            elif self.phone_buffer:
+                safe_print(f"[Phone Parser] Partial: {self.phone_buffer} ({len(self.phone_buffer)}/10)")
+            if phone_note:
+                llm_user_text = f"{user_text}\n{phone_note}"
+
+            # Retrieve local business facts in <1ms (skipped while collecting phone digits)
+            rag_context = "" if asking_phone else rag_service.retrieve(user_text)
+
+            # 3. Stream LLM tokens while tts_worker synthesizes completed sentences concurrently
+            async for token in llm_service.get_response_stream(
+                self.conversation_history,
+                llm_user_text,
+                language_name=language_name,
+                rag_context=rag_context,
+            ):
+                if self.audio_manager.is_interrupted or stopped_early:
+                    break
+                if t_first_token is None and token.strip():
+                    t_first_token = time.perf_counter()
+                raw_response += token
+                cut_now = reply_was_cut(raw_response)
+                allowed = clip_spoken_reply(raw_response)
+                if len(allowed) < len(spoken):
+                    stopped_early = True
+                    break
+
+                fresh = allowed[len(spoken):]
+                if not fresh:
+                    if cut_now:
+                        stopped_early = True
+                        break
+                    continue
+
+                while fresh and not stopped_early:
+                    end_at = -1
+                    for i, ch in enumerate(fresh):
+                        if ch in ENDERS and i >= 8:
+                            end_at = i
+                            break
+                        # Split the first chunk at a comma/colon + space to eliminate 2s TTS waits on long replies
+                        if (
+                            not first_queued
+                            and ch in CLAUSE_ENDERS
+                            and i >= 14
+                            and i + 1 < len(fresh)
+                            and fresh[i + 1].isspace()
+                        ):
+                            end_at = i
+                            break
+                    if end_at < 0:
+                        break
+                    sentence = fresh[:end_at + 1].strip()
+                    fresh = fresh[end_at + 1:]
+                    spoken = (spoken + " " + sentence).strip()
+                    queue_sentence(sentence)
+                    if spoken.count(".") + spoken.count("!") + spoken.count("?") + spoken.count("।") >= 4:
+                        stopped_early = True
+                        break
+                if cut_now:
+                    tail = fresh.strip()
+                    if tail:
+                        spoken = (spoken + " " + tail).strip()
+                        queue_sentence(tail)
+                    stopped_early = True
+                    break
+
+            if not stopped_early and not self.audio_manager.is_interrupted:
+                allowed = clip_spoken_reply(raw_response)
+                rest = allowed[len(spoken):].strip() if allowed.startswith(spoken) or not spoken else allowed
+                if spoken and not allowed.startswith(spoken):
+                    rest = ""
+                if rest:
+                    spoken = (spoken + " " + rest).strip()
+                    queue_sentence(rest)
+
+            if not self.audio_manager.is_interrupted:
+                tts_queue.put_nowait(None)
+                await worker_task
 
         except Exception as e:
             safe_print(f"[Pipeline] Error: {e}")
             await self.send_message(self.audio_manager.create_error_message(f"Pipeline Error: {e}"))
         finally:
             timer_task.cancel()
-            self.ai_speaking = False
-            self.ai_stopped_at = time.time()
+            if not worker_task.done():
+                worker_task.cancel()
+                try:
+                    await worker_task
+                except asyncio.CancelledError:
+                    pass
+            if t_first_audio is not None:
+                ttft_ms = int((t_first_token - t_start) * 1000) if t_first_token else 0
+                sent_ms = int((t_first_sentence - t_start) * 1000) if t_first_sentence else 0
+                tts_ms = int((t_first_audio - t_first_sentence) * 1000) if t_first_sentence else 0
+                total_ms = int((t_first_audio - t_start) * 1000)
+                safe_print(
+                    f"[Latency] LLM TTFT: {ttft_ms}ms | 1st sentence: {sent_ms}ms | "
+                    f"1st TTS: {tts_ms}ms | Total (transcript->audio): {total_ms}ms"
+                )
             self.audio_manager.stop_speaking()
             self.audio_manager.reset_interrupt()
+            if self.is_twilio or not first_audio_sent:
+                self.ai_speaking = False
+                self.ai_stopped_at = time.time()
+            else:
+                self._arm_speak_watchdog()
 
-        cleaned = full_response.strip()
+        cleaned = clip_spoken_reply(spoken or raw_response)
         if cleaned:
             await self.send_message(self.audio_manager.create_response_message(cleaned))
 
+        want_phone_mode = bool(self.phone_buffer) or (
+            is_asking_for_phone(cleaned) and not self.collected_phone
+        )
+        if want_phone_mode != self.stt_phone_mode:
+            asyncio.create_task(self._set_stt_phone_mode(want_phone_mode))
+
         return cleaned
 
+    def _arm_speak_watchdog(self):
+        if self._speak_watchdog and not self._speak_watchdog.done():
+            self._speak_watchdog.cancel()
+
+        async def _clear():
+            try:
+                await asyncio.sleep(25)
+            except asyncio.CancelledError:
+                return
+            if self.ai_speaking:
+                safe_print("[Turn] Playback notice never arrived, listening again")
+                self.ai_speaking = False
+                self.ai_stopped_at = time.time()
+                if self._pending_hangup:
+                    self._schedule_hangup(AUTO_HANGUP_DELAY_SEC)
+                elif self.pending_utterance.strip():
+                    await self._run_pending()
+                else:
+                    self._arm_inactivity_timer()
+
+        self._speak_watchdog = asyncio.create_task(_clear())
+
     async def _tts_chunk_filler(self, phrase: str):
-        """Dedicated chunk sender for fillers with zero-latency caching."""
         try:
-            cache_key = f"{phrase}_{self.audio_encoding}_{self.sample_rate}"
+            cache_key = f"{phrase}_{self.audio_encoding}_{self.tts_sample_rate}"
             if cache_key in FILLER_AUDIO_CACHE:
                 filler_audio = FILLER_AUDIO_CACHE[cache_key]
             else:
                 filler_audio = await tts_service.synthesize_speech(
-                    phrase, 
-                    encoding=self.audio_encoding, 
-                    sample_rate=self.sample_rate,
-                    container=self.audio_container
+                    phrase,
+                    encoding=self.audio_encoding,
+                    sample_rate=self.tts_sample_rate,
+                    container=self.audio_container,
                 )
                 FILLER_AUDIO_CACHE[cache_key] = filler_audio
 
@@ -262,92 +824,70 @@ class ConversationSession:
                     await self._send_twilio_audio(filler_audio)
                 else:
                     await self.send_message(self.audio_manager.create_audio_message(filler_audio, is_final=True))
-                safe_print(f"[Filler] Sent phrase: '{phrase}' (Cached: {cache_key in FILLER_AUDIO_CACHE})")
+                safe_print(f"[Filler] Sent phrase: '{phrase}'")
         except Exception as e:
             safe_print(f"[Filler] generation failed: {e}")
 
     async def _tts_chunk(self, text: str) -> bool:
-        """Synthesize one sentence and stream audio chunks to client.
-        Returns True if audio was successfully sent, False on failure.
-        Sends is_final=True on the last chunk so the frontend decodes immediately.
-        """
         try:
-            # Fix TTS reading hyphens in prices as 'negative'
             tts_text = text.replace(" - ", " to ")
-            
-            chunks = []
-            chunks = []
-            async for chunk in tts_service.synthesize_speech_stream(
-                tts_text, 
-                encoding=self.audio_encoding, 
-                sample_rate=self.sample_rate,
-                container=self.audio_container
-            ):
-                if self.audio_manager.is_interrupted:
-                    return False
-                chunks.append(chunk)
+            audio_bytes = await tts_service.synthesize_speech(
+                tts_text,
+                encoding=self.audio_encoding,
+                sample_rate=self.tts_sample_rate,
+                container=self.audio_container,
+            )
 
-            if not chunks:
+            if not audio_bytes or len(audio_bytes) < 44:
                 safe_print(f"[TTS] No audio returned for: {text[:40]}")
                 await self.send_message(self.audio_manager.create_error_message(f"TTS returned empty for: {text[:40]}"))
                 return False
 
-            # Send all chunks except the last with is_final=False
-            for chunk in chunks[:-1]:
-                if self.is_twilio:
-                    await self._send_twilio_audio(chunk)
-                else:
-                    await self.send_message(
-                        self.audio_manager.create_audio_message(chunk, is_final=False)
-                    )
-            # Last chunk gets is_final=True
             if not self.audio_manager.is_interrupted:
                 if self.is_twilio:
-                    await self._send_twilio_audio(chunks[-1])
+                    await self._send_twilio_audio(audio_bytes)
                 else:
                     await self.send_message(
-                        self.audio_manager.create_audio_message(chunks[-1], is_final=True)
+                        self.audio_manager.create_audio_message(audio_bytes, is_final=True)
                     )
-            safe_print(f"[TTS] Sent {len(chunks)} chunks for: '{text[:40]}'")
+            safe_print(f"[TTS] Sent {len(audio_bytes)} bytes, voice {tts_service._current_voice}, for: '{text[:40]}'")
             return True
         except Exception as e:
             err_msg = f"TTS Error: {e}"
             safe_print(f"[TTS] Chunk error: {e}")
             await self.send_message(self.audio_manager.create_error_message(err_msg))
             return False
+
     async def play_opening_greeting(self):
-        """Read opening_message.txt and send text + audio to user instantly."""
+        self.started_at = time.time()
         try:
             greeting_path = os.path.join(os.path.dirname(__file__), "opening_message.txt")
             if os.path.exists(greeting_path):
                 with open(greeting_path, "r", encoding="utf-8") as f:
                     greeting = f.read().strip()
             else:
-                greeting = "Hello! I am an AI receptionist. How can I help you today?"
+                greeting = (
+                    "Hello! This is Priya from FitLife Gym. Which language would you like to speak? "
+                    "You can choose English, Hindi, Tamil, Telugu, Kannada, Marathi, or Bengali."
+                )
 
             safe_print(f"[Greeting] Sending greeting: {greeting}")
-            
-            # --- PHASE 1: INSTANT TEXT ---
-            # Send text message to UI immediately so user sees responsiveness
+            self.ai_speaking = True
+
             await self.send_message(self.audio_manager.create_response_message(greeting))
             self.conversation_history.append({"role": "assistant", "content": greeting})
-            
-            # Send status speaking so UI updates animations
+            self._record_turn("assistant", greeting)
             await self.send_status("speaking")
 
-            # --- PHASE 2: AUDIO DELIVERY ---
-            # Use encoding-aware cache key
-            cache_key = f"{greeting}_{self.audio_encoding}_{self.sample_rate}"
-            
+            cache_key = f"{greeting}_{self.audio_encoding}_{self.tts_sample_rate}"
             if cache_key in FILLER_AUDIO_CACHE:
                 greeting_audio = FILLER_AUDIO_CACHE[cache_key]
             else:
-                safe_print(f"[Greeting] Cache miss for {cache_key}. Synthesizing...")
                 greeting_audio = await tts_service.synthesize_speech(
-                    greeting, 
-                    encoding=self.audio_encoding, 
-                    sample_rate=self.sample_rate,
-                    container=self.audio_container
+                    greeting,
+                    encoding=self.audio_encoding,
+                    sample_rate=self.tts_sample_rate,
+                    container=self.audio_container,
                 )
                 FILLER_AUDIO_CACHE[cache_key] = greeting_audio
 
@@ -357,25 +897,25 @@ class ConversationSession:
                 else:
                     await self.send_message(self.audio_manager.create_audio_message(greeting_audio, is_final=True))
                 safe_print(f"[Greeting] Audio sent successfully.")
+            if self.is_twilio:
+                self.ai_speaking = False
+            else:
+                self._arm_speak_watchdog()
 
         except Exception as e:
             safe_print(f"[Greeting] Error: {e}")
+            self.ai_speaking = False
             await self.send_message(self.audio_manager.create_error_message(f"Greeting Audio Failed: {e}"))
 
     async def _send_twilio_audio(self, audio_bytes: bytes):
-        """Send audio to Twilio as a base64 encoded media message."""
         if not self.stream_sid:
             return
-        
         try:
-            # We already converted to mulaw in TTS service if is_twilio
             payload = base64.b64encode(audio_bytes).decode("utf-8")
             media_msg = {
                 "event": "media",
                 "streamSid": self.stream_sid,
-                "media": {
-                    "payload": payload
-                }
+                "media": {"payload": payload},
             }
             await self.websocket.send_text(json.dumps(media_msg))
         except Exception as e:
@@ -383,6 +923,10 @@ class ConversationSession:
 
     async def cleanup(self):
         self.ai_speaking = False
+        self._cancel_inactivity_timer()
+        self._cancel_pending_hangup("cleanup")
+        if self._speak_watchdog and not self._speak_watchdog.done():
+            self._speak_watchdog.cancel()
         self.audio_manager.interrupt()
         if self.stt_service:
             await self.stt_service.disconnect()
@@ -393,37 +937,41 @@ active_sessions: Dict[str, ConversationSession] = {}
 
 @app.on_event("startup")
 async def preload_greeting():
-    """Background task to pre-synthesize the greeting instantly on server boot."""
     try:
         greeting_path = os.path.join(os.path.dirname(__file__), "opening_message.txt")
         if os.path.exists(greeting_path):
             with open(greeting_path, "r", encoding="utf-8") as f:
                 greeting = f.read().strip()
         else:
-            greeting = "Hello! I am an AI receptionist. How can I help you today?"
-            
+            greeting = (
+                "Hello! This is Priya from FitLife Gym. Which language would you like to speak? "
+                "You can choose English, Hindi, Tamil, Telugu, Kannada, Marathi, or Bengali."
+            )
+
         safe_print(f"[Preload] Caching greeting: {greeting}")
-        audio_web = await tts_service.synthesize_speech(greeting, encoding="linear16", sample_rate=16000)
-        FILLER_AUDIO_CACHE[f"{greeting}_linear16_16000"] = audio_web
-        
+        audio_web = await tts_service.synthesize_speech(greeting, encoding="linear16", sample_rate=24000)
+        FILLER_AUDIO_CACHE[f"{greeting}_linear16_24000"] = audio_web
+
         audio_twilio = await tts_service.synthesize_speech(greeting, encoding="mulaw", sample_rate=8000, container="none")
         FILLER_AUDIO_CACHE[f"{greeting}_mulaw_8000"] = audio_twilio
-        
+
         safe_print(f"[Preload] Greeting cached successfully for Web and Twilio.")
     except Exception as e:
         safe_print(f"[Preload] Failed to cache greeting: {e}")
 
+
 @app.get("/")
 async def root():
-    return {"status": "AI Voice Receptionist", "stt": "Deepgram Nova-2", "tts": "Deepgram Helena 1.25x"}
+    return {"status": "AI Voice Receptionist", "stt": "Deepgram Nova-3", "tts": "Smallest.ai Lightning"}
+
 
 @app.get("/health")
 async def health():
     return {"status": "healthy", "active_sessions": len(active_sessions)}
 
+
 @app.api_route("/voice", methods=["GET", "POST"])
 async def voice_webhook(request: Request):
-    """Twilio Voice Webhook - Returns TwiML to start audio stream."""
     safe_print(f"[Twilio] Incoming call received at /voice")
     host = request.url.netloc
     twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -436,6 +984,7 @@ async def voice_webhook(request: Request):
 """
     return Response(content=twiml, media_type="application/xml")
 
+
 @app.websocket("/tw-media")
 async def twilio_websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
@@ -444,13 +993,13 @@ async def twilio_websocket_endpoint(websocket: WebSocket):
     session.is_twilio = True
     session.audio_encoding = "mulaw"
     session.sample_rate = 8000
+    session.tts_sample_rate = 8000
     session.audio_container = "none"
     active_sessions[session_id] = session
 
     safe_print(f"[Twilio] WebSocket Connected: {session_id}")
 
     try:
-        # Start STT in background so it doesn't block the start event
         asyncio.create_task(session.initialize_stt())
 
         while True:
@@ -462,29 +1011,52 @@ async def twilio_websocket_endpoint(websocket: WebSocket):
                 session.stream_sid = msg["start"]["streamSid"]
                 safe_print(f"[Twilio] Stream started: {session.stream_sid}")
                 asyncio.create_task(session.play_opening_greeting())
-            
             elif event == "media":
                 payload = msg["media"]["payload"]
                 audio = base64.b64decode(payload)
                 if session.stt_service and session.stt_service.is_connected:
                     session.stt_service.send_audio(audio)
-            
             elif event == "stop":
                 safe_print(f"[Twilio] Stream stopped")
                 break
-            
             elif event == "mark":
-                pass # Sync logic if needed
+                pass
 
     except Exception as e:
         safe_print(f"[Twilio] WS Error: {e}")
     finally:
+        has_user_turn = any(m.get("role") == "user" for m in session.full_transcript)
+        if has_user_turn and not session._latest_summary:
+            try:
+                await session._finalize_and_push_summary(ended_reason="twilio_hangup")
+            except Exception as e:
+                safe_print(f"[Twilio] Final summary save failed: {e}")
         await session.cleanup()
         active_sessions.pop(session_id, None)
 
 
+@app.get("/api/calls")
+async def api_list_calls():
+    return {"calls": list_calls()}
+
+
+@app.delete("/api/calls/{call_id}")
+async def api_delete_call(call_id: int):
+    deleted = delete_call(call_id)
+    return {"deleted": deleted, "id": call_id}
+
+
 @app.websocket("/ws/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str):
+    origin = websocket.headers.get("origin", "")
+    if IS_PROD and origin and origin not in ALLOWED_ORIGINS:
+        await websocket.close(code=1008, reason="Forbidden origin")
+        return
+
+    if len(active_sessions) >= int(os.getenv("MAX_ACTIVE_SESSIONS", "15")):
+        await websocket.close(code=1013, reason="Server busy, please retry shortly")
+        return
+
     await websocket.accept()
     safe_print(f"[WS] Session: {session_id}")
 
@@ -492,11 +1064,9 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     active_sessions[session_id] = session
 
     try:
-        # 1. Start STT in background so it doesn't block the greeting
         safe_print(f"[WS] Connecting Deepgram STT in background...")
         asyncio.create_task(session.initialize_stt())
 
-        # 2. Go to ready immediately so frontend can send "start"
         await session.send_status("ready")
         safe_print(f"[WS] Ready: {session_id}")
 
@@ -504,7 +1074,9 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
             try:
                 data = await asyncio.wait_for(websocket.receive(), timeout=60.0)
 
-                # Binary PCM audio → forward to Deepgram (or silence to keep alive)
+                if data.get("type") == "websocket.disconnect":
+                    break
+
                 if "bytes" in data and data["bytes"]:
                     if session.stt_service and session.stt_service.is_connected:
                         session.stt_service.send_audio(data["bytes"])
@@ -518,24 +1090,52 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                             await session.send_status("listening")
                             asyncio.create_task(session.play_opening_greeting())
                         elif t == "stop":
+                            session._cancel_inactivity_timer()
+                            session._cancel_pending_hangup("manual stop")
+                            if session.full_transcript:
+                                await session._finalize_and_push_summary()
+                            await session.send_message({"type": "call_ended", "reason": "manual"})
                             await session.send_status("idle")
                         elif t == "interrupt":
+                            session._cancel_pending_hangup("user interrupt")
                             session.audio_manager.interrupt()
                             session.ai_speaking = False
                             session.is_processing = False
-                            session.interrupted_at = time.time()
                             session.transcript_buffer = ""
+                            session.ai_stopped_at = 0
+                            if session._speak_watchdog and not session._speak_watchdog.done():
+                                session._speak_watchdog.cancel()
                             await session.send_status("listening")
+                            session._arm_inactivity_timer()
                         elif t == "audio_done":
-                            session.ai_speaking = False
-                            session.ai_stopped_at = time.time()
-                        elif t == "ping":
-                            await session.send_message({"type": "pong"})
+                            session._audio_done_event.set()
+                            if not session._ending_on_inactivity:
+                                session.ai_speaking = False
+                                session.ai_stopped_at = time.time()
+                                if session._speak_watchdog and not session._speak_watchdog.done():
+                                    session._speak_watchdog.cancel()
+                                if session._pending_hangup:
+                                    session._schedule_hangup(AUTO_HANGUP_DELAY_SEC)
+                                elif session.pending_utterance.strip():
+                                    asyncio.create_task(session._run_pending())
+                                else:
+                                    session._arm_inactivity_timer()                        
+                        elif t == "ping":                    
+                                    await session.send_message({"type": "pong"})
                         elif t == "reset":
+                            session._cancel_pending_hangup("reset")
                             session.conversation_history = []
+                            session.full_transcript = []
                             session.is_processing = False
                             session.ai_speaking = False
                             session.transcript_buffer = ""
+                            session.awaiting_language = True
+                            session.preferred_language = None
+                            session.phone_buffer = ""
+                            session.collected_phone = None
+                            session.stt_phone_mode = False
+                            session._summary_task = None
+                            session._latest_summary = None
                             await session.send_status("ready")
 
                     except json.JSONDecodeError:

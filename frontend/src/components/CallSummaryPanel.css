@@ -1,0 +1,316 @@
+/* ---- Layout helpers: fits viewport cleanly before History; exact same split view after History ---- */
+.thread-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 18px 20px;
+}
+.thread-body.is-history-open {
+  flex: 0 0 auto;
+  min-height: 500px;
+}
+.thread-chat-col {
+  flex: 1 1 0;
+  min-width: 0;
+  position: relative;
+}
+.thread-chat {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-right: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.22) transparent;
+}
+.thread-chat::-webkit-scrollbar {
+  width: 6px;
+}
+.thread-chat::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thread-chat::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+}
+.thread-chat::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.4);
+}
+
+/* ---- Smooth slide-in container for the exact CallSummaryPanel ---- */
+.cs-drawer {
+  flex: 0 0 0px;
+  width: 0px;
+  height: 0px;
+  margin-left: 0px;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transform: translateX(24px);
+  transition:
+    flex-basis 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    width 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 0.42s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.32s ease,
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.cs-drawer.open {
+  flex: 0 0 300px;
+  width: 300px;
+  height: auto;
+  margin-left: 20px;
+  opacity: 1;
+  overflow: visible;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+/* ---- Small cute History button (unlit until summary is saved, glows after) ---- */
+.history-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  background: #111827;
+  border: 1px solid #1F2937;
+  color: #9CA3AF;
+  transition:
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    color 0.25s ease,
+    box-shadow 0.3s ease,
+    transform 0.16s ease;
+}
+.history-btn:hover {
+  color: #FDFBF7;
+  border-color: #374151;
+}
+.history-btn:active {
+  transform: scale(0.96);
+}
+.history-btn.is-glowing {
+  background: rgba(34, 229, 208, 0.14);
+  border-color: rgba(34, 229, 208, 0.65);
+  color: #A7F3D0;
+  animation: history-glow 2.1s ease-in-out infinite;
+}
+.history-btn.is-glowing:hover {
+  background: rgba(34, 229, 208, 0.22);
+  color: #FDFBF7;
+}
+.history-btn.is-open {
+  background: rgba(34, 229, 208, 0.12);
+  border-color: rgba(34, 229, 208, 0.45);
+  color: #5eead4;
+}
+@keyframes history-glow {
+  0%, 100% {
+    box-shadow: 0 0 8px rgba(34, 229, 208, 0.35), 0 0 18px rgba(62, 180, 137, 0.2);
+  }
+  50% {
+    box-shadow: 0 0 14px rgba(34, 229, 208, 0.7), 0 0 28px rgba(62, 180, 137, 0.42);
+  }
+}
+
+@media (max-width: 900px) {
+  .thread-body {
+    flex-direction: column;
+    min-height: 0;
+  }
+  .thread-chat-col {
+    width: 100%;
+    flex: none;
+    position: static;
+  }
+  .thread-chat {
+    position: static;
+    max-height: 380px;
+  }
+  .cs-drawer {
+    flex: none;
+    width: 100%;
+    margin-left: 0;
+    margin-top: 0;
+    max-height: 0;
+    transform: translateY(14px);
+    transition:
+      max-height 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+      margin-top 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.3s ease,
+      transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .cs-drawer.open {
+    flex: none;
+    width: 100%;
+    margin-left: 0;
+    margin-top: 20px;
+    max-height: 900px;
+    transform: translateY(0);
+  }
+}
+
+/* ---- Call Summary panel (exact original styling) ---- */
+.cs-wrap {
+  flex: 0 0 300px;
+  width: 300px;
+  max-width: 100%;
+  padding: 1px;
+  border-radius: 17px;
+  background: linear-gradient(160deg, #22e5d0 0%, #3b82f6 50%, #8b5cf6 100%);
+  box-shadow: 0 16px 50px rgba(34, 229, 208, 0.1);
+  font-family: Inter, system-ui, sans-serif;
+  color: #e6ebf5;
+}
+.cs-card {
+  border-radius: 16px;
+  background: linear-gradient(180deg, #0e1c27 0%, #0a111f 100%);
+  overflow: hidden;
+}
+
+.cs-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.cs-head-l { display: flex; align-items: center; gap: 10px; }
+.cs-icon {
+  width: 30px; height: 30px; border-radius: 9px;
+  display: flex; align-items: center; justify-content: center;
+  color: #22e5d0;
+  background: rgba(34, 229, 208, 0.1);
+  border: 1px solid rgba(34, 229, 208, 0.35);
+}
+.cs-title { font-size: 13.5px; font-weight: 600; color: #f4f8fd; }
+.cs-sub { font-size: 11px; color: #8ea0bb; margin-top: 1px; }
+
+.cs-live {
+  display: flex; align-items: center; gap: 7px;
+  padding: 4px 10px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; color: #5eead4;
+  background: rgba(34, 229, 208, 0.08);
+  border: 1px solid rgba(34, 229, 208, 0.28);
+}
+.cs-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: #5eead4;
+  animation: cs-pulse 1.8s ease-out infinite;
+}
+@keyframes cs-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(94, 234, 212, 0.55); }
+  100% { box-shadow: 0 0 0 8px rgba(94, 234, 212, 0); }
+}
+
+.cs-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.cs-empty { font-size: 11.5px; color: #8ea0bb; text-align: center; padding: 0 0 2px; }
+
+.cs-box {
+  padding: 9px 12px; border-radius: 11px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.cs-mini { padding: 8px 11px; gap: 4px; }
+.cs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cs-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+.cs-label { font-size: 10px; font-weight: 600; letter-spacing: 0.09em; color: #8ea0bb; }
+.cs-label-teal { color: #5eead4; }
+.cs-val { font-size: 14px; font-weight: 600; color: #f4f8fd; margin-top: 1px; overflow-wrap: anywhere; }
+.cs-mini .cs-val { font-size: 13.5px; margin-top: 0; }
+.cs-mono { font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; font-weight: 500; font-size: 13px; }
+.cs-text { font-size: 12.5px; line-height: 1.5; color: #d4dcec; margin-top: -3px; }
+.cs-text-strong { font-size: 12.5px; font-weight: 500; color: #f4f8fd; }
+
+.cs-concl {
+  background: linear-gradient(135deg, rgba(34, 229, 208, 0.12), rgba(59, 130, 246, 0.08));
+  border-color: rgba(34, 229, 208, 0.32);
+}
+
+.cs-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.cs-tag { padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 500; border: 1px solid; }
+.cs-tag-0 { color: #5eead4; background: rgba(34, 229, 208, 0.1);  border-color: rgba(34, 229, 208, 0.28); }
+.cs-tag-1 { color: #93c5fd; background: rgba(59, 130, 246, 0.12); border-color: rgba(96, 165, 250, 0.3); }
+.cs-tag-2 { color: #c4b5fd; background: rgba(139, 92, 246, 0.14); border-color: rgba(167, 139, 250, 0.32); }
+
+.cs-foot {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.02);
+}
+.cs-send {
+  flex: 1; min-width: 0; height: 40px; padding: 0 12px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  border: 0; border-radius: 11px; cursor: pointer;
+  font: 600 13px Inter, system-ui, sans-serif;
+  color: #052e16; background: #25d366;
+  box-shadow: 0 6px 22px rgba(37, 211, 102, 0.25);
+  transition: filter 0.15s, transform 0.15s;
+}
+.cs-send:hover:not(:disabled) { filter: brightness(1.12); }
+.cs-send:active:not(:disabled) { transform: translateY(1px); }
+.cs-send:disabled { cursor: default; box-shadow: none; }
+.cs-send-idle:disabled { opacity: 0.4; }
+.cs-send-sending { opacity: 0.7; }
+.cs-send-sent {
+  color: #4ade80; background: rgba(37, 211, 102, 0.12);
+  border: 1px solid rgba(37, 211, 102, 0.45);
+}
+.cs-send-error { background: #f59e0b; color: #1c1100; }
+
+.cs-icon-btn {
+  width: 40px; height: 40px; flex: none; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 11px; cursor: pointer;
+  color: #cbd5e8; background: transparent; border: 1px solid #2a3550;
+  transition: filter 0.15s;
+}
+.cs-icon-btn:hover { filter: brightness(1.25); }
+.cs-send:focus-visible, .cs-icon-btn:focus-visible { outline: 2px solid #22e5d0; outline-offset: 2px; }
+
+@media (max-width: 900px) {
+  .cs-wrap { flex: none; width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-dot, .history-btn.is-glowing { animation: none; }
+  .cs-drawer { transition: none; }
+}
+/* ---- Light-blue flowing water animation inside header title ---- */
+.water-title {
+  display: inline-block;
+  font-size: 0.875rem; /* exact same text-sm (14px) size */
+  line-height: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 24' preserveAspectRatio='none'%3E%3Cpath d='M0 11 Q30 4 60 11 T120 11 L120 24 L0 24 Z' fill='%2338bdf8' fill-opacity='0.9'/%3E%3Cpath d='M0 11 Q30 4 60 11 T120 11' fill='none' stroke='%23e0f2fe' stroke-width='1.5' stroke-opacity='0.95'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 24' preserveAspectRatio='none'%3E%3Cpath d='M0 12 Q30 19 60 12 T120 12 L120 24 L0 24 Z' fill='%237dd3fc' fill-opacity='0.65'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, rgba(186, 230, 253, 0.42) 0%, rgba(125, 211, 252, 0.25) 100%);
+  background-repeat: repeat-x, repeat-x, no-repeat;
+  background-size: 76px 100%, 112px 100%, 100% 100%;
+  background-position: 0px 1px, 0px 0px, 0 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.35));
+  animation: water-text-flow 3.2s linear infinite;
+}
+
+@keyframes water-text-flow {
+  0%   { background-position: 0px 1px, 0px 0px, 0 0; }
+  50%  { background-position: 38px -1px, -56px 1px, 0 0; }
+  100% { background-position: 76px 1px, -112px 0px, 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .water-title { animation: none; }
+}
