@@ -1,8 +1,10 @@
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+IST = timezone(timedelta(hours=5, minutes=30))
 
 # Stores SQLite database at <project_root>/data/calls.db
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -80,7 +82,7 @@ def save_call_record(
 ) -> Dict[str, Any]:
     """Insert or update a call record and return the saved row with call_number, date, and time."""
     init_db()
-    now = datetime.now()
+    now = datetime.now(IST)
     call_date = now.strftime("%d %b %Y")
     call_time = now.strftime("%I:%M %p")
     created_at = now.isoformat(timespec="seconds")

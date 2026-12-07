@@ -34,6 +34,10 @@ export const EntryGateOverlay: React.FC<EntryGateProps> = ({ onOpenReadme }) => 
         <span>READ ME BEFORE GETTING STARTED</span>
       </button>
 
+      <p className="hg-pc-note">
+        Use a PC / Laptop for the best experience.
+      </p>
+
       <p className="hg-gate-sub">
         A 30-second guide on how to talk to <strong className="text-white">Priya</strong>, test live interruptions,
         and explore the automated Call Database.
