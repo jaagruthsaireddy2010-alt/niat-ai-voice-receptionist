@@ -173,7 +173,7 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
               <div className="hg-feature-card">
                 <div className="text-xs font-bold text-emerald-300 mb-1">Auto Priority &amp; Smooth Call End</div>
                 <p className="text-[12px] text-slate-300 leading-relaxed">
-                  Tags callers as <strong className="text-white">Urgent, Hot, or Normal</strong>, ends after a 3-second countdown (cancels if you speak), and closes cleanly after 15s of silence.
+                  Tags callers as <strong className="text-white">Urgent, Hot, or Normal</strong>, ends automatically 1 second after goodbye, and closes cleanly after 15s of silence.
                 </p>
               </div>
               <div className="hg-feature-card">

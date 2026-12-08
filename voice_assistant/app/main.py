@@ -42,7 +42,7 @@ from voice_assistant.app.languages import (
 from voice_assistant.app.phone_parser import is_asking_for_phone, process_phone_turn
 
 FILLER_AUDIO_CACHE = {}  # Global cache to eliminate filler TTS latency
-AUTO_HANGUP_DELAY_SEC = 3.0
+AUTO_HANGUP_DELAY_SEC = 1.0
 INACTIVITY_TIMEOUT_SEC = 15.0
 
 INACTIVITY_FAREWELLS = {
@@ -631,12 +631,12 @@ class ConversationSession:
         async def filler_timer():
             try:
                 await asyncio.sleep(FILLER_FIRST_TRIGGER)
-                while not first_queued and not first_audio_sent and not self.audio_manager.is_interrupted:
+                while not first_audio_sent and not self.audio_manager.is_interrupted:
                     phrase = self._get_unused_filler(lang_code)
                     if not phrase:
                         return
                     sent = await self._tts_chunk_filler(
-                        phrase, should_abort=lambda: first_queued or first_audio_sent
+                        phrase, should_abort=lambda: first_audio_sent
                     )
                     if sent:
                         self.used_fillers.add(phrase)
@@ -650,8 +650,14 @@ class ConversationSession:
 
         tts_queue: asyncio.Queue = asyncio.Queue()
 
-        async def tts_worker():
+        def mark_first_audio():
             nonlocal first_audio_sent, t_first_audio
+            if not first_audio_sent:
+                first_audio_sent = True
+                t_first_audio = time.perf_counter()
+                timer_task.cancel()
+
+        async def tts_worker():
             while True:
                 sentence = await tts_queue.get()
                 try:
@@ -661,10 +667,7 @@ class ConversationSession:
                         continue
                     if not first_audio_sent:
                         await self.send_status("speaking")
-                    sent = await self._tts_chunk(sentence)
-                    if sent and not first_audio_sent:
-                        first_audio_sent = True
-                        t_first_audio = time.perf_counter()
+                    await self._tts_chunk(sentence, on_before_send=mark_first_audio)
                 finally:
                     tts_queue.task_done()
 
@@ -675,7 +678,6 @@ class ConversationSession:
             first_queued = True
             if t_first_sentence is None:
                 t_first_sentence = time.perf_counter()
-            timer_task.cancel()
             tts_queue.put_nowait(sentence_text)
 
         try:
@@ -877,7 +879,7 @@ class ConversationSession:
             safe_print(f"[Filler] generation failed: {e}")
             return False
 
-    async def _tts_chunk(self, text: str) -> bool:
+    async def _tts_chunk(self, text: str, on_before_send=None) -> bool:
         try:
             tts_text = text.replace(" - ", " to ")
             audio_bytes = await tts_service.synthesize_speech(
@@ -893,6 +895,8 @@ class ConversationSession:
                 return False
 
             if not self.audio_manager.is_interrupted:
+                if on_before_send:
+                    on_before_send()
                 self.ai_speaking = True
                 self._saw_early_audio_done = False
                 self._cancel_inactivity_timer()

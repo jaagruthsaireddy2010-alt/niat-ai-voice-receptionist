@@ -1073,9 +1073,9 @@ const VoiceAssistant: React.FC = () => {
                 )}
 
                 {hangupCountdown !== null && (
-                  <div className="mt-2 inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-400/35 text-[11px] font-medium text-amber-200 animate-pulse">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
-                    <span>Ending call in {hangupCountdown}s — speak anytime to continue</span>
+                  <div className="mt-2 inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/35 text-[11px] font-medium text-emerald-200">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping shrink-0" />
+                    <span>Ending call in {hangupCountdown}s · Saving summary...</span>
                   </div>
                 )}
               </div>
