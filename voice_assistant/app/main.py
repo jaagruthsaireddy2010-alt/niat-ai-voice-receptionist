@@ -146,6 +146,10 @@ class ConversationSession:
         self.started_at: float = time.time()
         self._ending_on_inactivity = False
         self._audio_done_event = asyncio.Event()
+        self._tts_streaming = False
+        self._saw_early_audio_done = False
+        self._tts_streaming = False
+        self._saw_early_audio_done = False
 
     def _record_turn(self, role: str, content: str):
         if content and content.strip():
@@ -435,8 +439,6 @@ class ConversationSession:
             await self._dispatch_utterance(pending)
         elif not self.ai_speaking and not self.is_processing and not self._pending_hangup and not self._ending_on_inactivity:
             self._arm_inactivity_timer()
-        elif not self.ai_speaking and not self.is_processing and not self._pending_hangup and not self._ending_on_inactivity:
-            self._arm_inactivity_timer()
 
     async def handle_language_choice(self, user_text: str):
         """First turn: lock the call to a supported language, or say we can't."""
@@ -454,6 +456,20 @@ class ConversationSession:
                     self.awaiting_language = False
                     tts_service.set_language(code)
                     await self._lock_stt_language(code)
+                    if choice["passthrough"]:
+                        _lang_filler = {
+                            "i", "wanna", "want", "to", "go", "ahead", "with", "speak", "talk",
+                            "use", "choose", "select", "prefer", "continue", "please", "can",
+                            "we", "in", "lets", "let's", "the", "language", "my", "is", "like",
+                            "would", "ok", "okay", "yes", "yeah", "sure", "just",
+                            "english", "hindi", "tamil", "telugu", "kannada", "marathi", "bengali",
+                        }
+                        extra_words = [
+                            w for w in user_text.lower().replace(".", " ").replace(",", " ").split()
+                            if w not in _lang_filler
+                        ]
+                        if not extra_words:
+                            choice["passthrough"] = False
                     if choice["passthrough"]:
                         await self._speak_direct(SWITCH_ACK[code])
                     else:
@@ -588,6 +604,9 @@ class ConversationSession:
 
     async def _stream_llm_tts_pipeline(self, user_text: str, language_name: str = None) -> str:
         self.ai_speaking = True
+        self._tts_streaming = True
+        self._saw_early_audio_done = False
+        self._cancel_inactivity_timer()
         self.audio_manager.start_speaking()
         await self.send_status("processing")
 
@@ -778,9 +797,10 @@ class ConversationSession:
                     f"[Latency] LLM TTFT: {ttft_ms}ms | 1st sentence: {sent_ms}ms | "
                     f"1st TTS: {tts_ms}ms | Total (transcript->audio): {total_ms}ms"
                 )
+            self._tts_streaming = False
             self.audio_manager.stop_speaking()
             self.audio_manager.reset_interrupt()
-            if self.is_twilio or not first_audio_sent:
+            if self.is_twilio or not first_audio_sent or self._saw_early_audio_done:
                 self.ai_speaking = False
                 self.ai_stopped_at = time.time()
             else:
@@ -859,6 +879,9 @@ class ConversationSession:
                 return False
 
             if not self.audio_manager.is_interrupted:
+                self.ai_speaking = True
+                self._saw_early_audio_done = False
+                self._cancel_inactivity_timer()
                 if self.is_twilio:
                     await self._send_twilio_audio(audio_bytes)
                 else:
@@ -1117,6 +1140,8 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                             session.audio_manager.interrupt()
                             session.ai_speaking = False
                             session.is_processing = False
+                            session._tts_streaming = False
+                            session._saw_early_audio_done = False
                             session.transcript_buffer = ""
                             session.ai_stopped_at = 0
                             if session._speak_watchdog and not session._speak_watchdog.done():
@@ -1126,20 +1151,27 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                         elif t == "audio_done":
                             session._audio_done_event.set()
                             if not session._ending_on_inactivity:
-                                session.ai_speaking = False
-                                session.ai_stopped_at = time.time()
-                                if session._speak_watchdog and not session._speak_watchdog.done():
-                                    session._speak_watchdog.cancel()
-                                if session._pending_hangup:
-                                    session._schedule_hangup(AUTO_HANGUP_DELAY_SEC)
-                                elif session.pending_utterance.strip():
-                                    asyncio.create_task(session._run_pending())
+                                if session._tts_streaming:
+                                    session._saw_early_audio_done = True
                                 else:
-                                    session._arm_inactivity_timer()                        
-                        elif t == "ping":                    
-                                    await session.send_message({"type": "pong"})
+                                    session.ai_speaking = False
+                                    session.ai_stopped_at = time.time()
+                                    if session._speak_watchdog and not session._speak_watchdog.done():
+                                        session._speak_watchdog.cancel()
+                                    if session._pending_hangup:
+                                        session._schedule_hangup(AUTO_HANGUP_DELAY_SEC)
+                                    elif session.pending_utterance.strip():
+                                        asyncio.create_task(session._run_pending())
+                                    else:
+                                        session._arm_inactivity_timer()
+                        elif t == "ping":
+                            await session.send_message({"type": "pong"})
                         elif t == "reset":
+                            session._cancel_inactivity_timer()
                             session._cancel_pending_hangup("reset")
+                            session._ending_on_inactivity = False
+                            session._tts_streaming = False
+                            session._saw_early_audio_done = False
                             session.conversation_history = []
                             session.full_transcript = []
                             session.is_processing = False
@@ -1157,7 +1189,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                     except json.JSONDecodeError:
                         pass
 
-            except asyncio.TimeoutError:
+            except asyncio.TimeoutError:    
                 try:
                     await session.send_message({"type": "ping"})
                 except Exception:
