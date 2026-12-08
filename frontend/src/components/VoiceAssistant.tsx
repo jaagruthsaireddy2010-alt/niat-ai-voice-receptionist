@@ -1251,11 +1251,14 @@ const VoiceAssistant: React.FC = () => {
             <div className="poda-white"></div>
             
             <div className="bg-[#111827] flex flex-col flex-1 min-h-0 relative z-10 overflow-hidden rounded-[14px] m-[1.5px]">
-              <div className="px-5 py-4 border-b border-[#1F2937] flex items-center justify-between bg-[#111827] shrink-0">
-                <span className="text-sm font-semibold tracking-wide text-[#FDFBF7] flex items-center gap-4">
-                  <div className="m2"><span className="logo">AI</span></div>
-                  Live Thread
-                </span>
+            <div className="px-5 py-4 border-b border-[#1F2937] flex flex-wrap items-center justify-between gap-2 bg-[#111827] shrink-0">
+          <span className="text-sm font-semibold tracking-wide text-[#FDFBF7] flex flex-wrap items-center gap-x-3 gap-y-1">
+            <div className="m2"><span className="logo">AI</span></div>
+            <span>Live Thread</span>
+            <span className="text-[11px] font-normal tracking-normal text-amber-300/90">
+              · Please speak clearly — the system may occasionally get your name wrong.
+            </span>
+          </span>
                 <div className="flex gap-2">
                   <button 
                     onClick={copyConversation}
