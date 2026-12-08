@@ -21,6 +21,7 @@ interface WSMessage {
   is_final?: boolean
   speech_final?: boolean
   audio?: string
+  audio_id?: number
   message?: string
   language?: string
   summary?: Partial<CallSummary>
@@ -71,13 +72,14 @@ class StreamingAudioPlayer {
   private rawChunks: Uint8Array[] = []
   private playing = false
   private interrupted = false
-  private onDone: (() => void) | null = null
+  private onDone: ((audioId: number) => void) | null = null
   private onError: ((msg: string) => void) | null = null
   private activeSources: Set<AudioBufferSourceNode> = new Set()
   private nextStartTime = 0
   private pendingFlushes = 0
+  private latestAudioId = 0
 
-  constructor(onDone: () => void, onError?: (msg: string) => void) {
+  constructor(onDone: (audioId: number) => void, onError?: (msg: string) => void) {
     this.onDone = onDone
     this.onError = onError || null
   }
@@ -99,8 +101,11 @@ class StreamingAudioPlayer {
     src.start()
   }
 
-  addChunk(bytes: Uint8Array) {
+  addChunk(bytes: Uint8Array, audioId?: number) {
     if (this.interrupted) return
+    if (typeof audioId === 'number' && audioId > this.latestAudioId) {
+      this.latestAudioId = audioId
+    }
     this.rawChunks.push(bytes)
   }
 
@@ -159,7 +164,7 @@ class StreamingAudioPlayer {
   private _checkDone() {
     if (!this.interrupted && this.pendingFlushes <= 0 && this.activeSources.size === 0) {
       this.playing = false
-      this.onDone?.()
+      this.onDone?.(this.latestAudioId)
     }
   }
 
@@ -404,14 +409,14 @@ const VoiceAssistant: React.FC = () => {
     }
   }, [addMessage])
 
-  const onAudioDone = useCallback(() => {
+  const onAudioDone = useCallback((audioId?: number) => {
     addDebug('Playback finished')
     greetingDoneRef.current = true
     muteMicRef.current = false
     setMicMuted(false)
     setIsThinking(false)
     setStatus('listening')
-    wsRef.current?.send(JSON.stringify({ type: 'audio_done' }))
+    wsRef.current?.send(JSON.stringify({ type: 'audio_done', audio_id: audioId }))
   }, [addDebug])
 
   const stopAudio = useCallback(() => {
@@ -522,7 +527,7 @@ const VoiceAssistant: React.FC = () => {
             const bytes = new Uint8Array(binary.length)
             for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
 
-            audioPlayerRef.current.addChunk(bytes)
+            audioPlayerRef.current.addChunk(bytes, message.audio_id)
 
             if (!muteMicRef.current) {
               muteMicRef.current = true

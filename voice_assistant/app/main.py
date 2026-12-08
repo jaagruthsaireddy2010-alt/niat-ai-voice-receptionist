@@ -147,7 +147,8 @@ class ConversationSession:
         self._ending_on_inactivity = False
         self._audio_done_event = asyncio.Event()
         self._tts_streaming = False
-        self._saw_early_audio_done = False
+        self._audio_seq = 0
+        self._last_played_audio_id = 0
         self.used_fillers: set = set()
 
     def _record_turn(self, role: str, content: str):
@@ -604,7 +605,6 @@ class ConversationSession:
     async def _stream_llm_tts_pipeline(self, user_text: str, language_name: str = None) -> str:
         self.ai_speaking = True
         self._tts_streaming = True
-        self._saw_early_audio_done = False
         self._cancel_inactivity_timer()
         self.audio_manager.start_speaking()
         await self.send_status("processing")
@@ -801,7 +801,7 @@ class ConversationSession:
             self._tts_streaming = False
             self.audio_manager.stop_speaking()
             self.audio_manager.reset_interrupt()
-            if self.is_twilio or not first_audio_sent or self._saw_early_audio_done:
+            if self.is_twilio or not first_audio_sent or self._last_played_audio_id >= self._audio_seq:
                 self.ai_speaking = False
                 self.ai_stopped_at = time.time()
             else:
@@ -841,6 +841,22 @@ class ConversationSession:
 
         self._speak_watchdog = asyncio.create_task(_clear())
 
+    async def _send_web_audio(self, audio_bytes: bytes) -> int:
+        self._audio_seq += 1
+        seq = self._audio_seq
+        msg = self.audio_manager.create_audio_message(audio_bytes, is_final=True)
+        msg["audio_id"] = seq
+        await self.send_message(msg)
+        return seq
+
+    async def _send_web_audio(self, audio_bytes: bytes) -> int:
+        self._audio_seq += 1
+        seq = self._audio_seq
+        msg = self.audio_manager.create_audio_message(audio_bytes, is_final=True)
+        msg["audio_id"] = seq
+        await self.send_message(msg)
+        return seq
+
     def _get_unused_filler(self, lang_code: str) -> Optional[str]:
         """Return the next filler in lang_code not yet spoken during this call, or None."""
         pool = LANGUAGE_FILLERS.get(lang_code) or LANGUAGE_FILLERS.get("en", [])
@@ -872,7 +888,7 @@ class ConversationSession:
             if self.is_twilio:
                 await self._send_twilio_audio(filler_audio)
             else:
-                await self.send_message(self.audio_manager.create_audio_message(filler_audio, is_final=True))
+                await self._send_web_audio(filler_audio)
             safe_print(f"[Filler] Sent phrase: '{phrase}'")
             return True
         except Exception as e:
@@ -898,14 +914,11 @@ class ConversationSession:
                 if on_before_send:
                     on_before_send()
                 self.ai_speaking = True
-                self._saw_early_audio_done = False
                 self._cancel_inactivity_timer()
                 if self.is_twilio:
                     await self._send_twilio_audio(audio_bytes)
                 else:
-                    await self.send_message(
-                        self.audio_manager.create_audio_message(audio_bytes, is_final=True)
-                    )
+                    await self._send_web_audio(audio_bytes)
             safe_print(f"[TTS] Sent {len(audio_bytes)} bytes, voice {tts_service._current_voice}, for: '{text[:40]}'")
             return True
         except Exception as e:
@@ -951,7 +964,7 @@ class ConversationSession:
                 if self.is_twilio:
                     await self._send_twilio_audio(greeting_audio)
                 else:
-                    await self.send_message(self.audio_manager.create_audio_message(greeting_audio, is_final=True))
+                    await self._send_web_audio(greeting_audio)
                 safe_print(f"[Greeting] Audio sent successfully.")
             if self.is_twilio:
                 self.ai_speaking = False
@@ -1159,7 +1172,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                             session.ai_speaking = False
                             session.is_processing = False
                             session._tts_streaming = False
-                            session._saw_early_audio_done = False
+                            session._last_played_audio_id = session._audio_seq
                             session.transcript_buffer = ""
                             session.ai_stopped_at = 0
                             if session._speak_watchdog and not session._speak_watchdog.done():
@@ -1169,9 +1182,12 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                         elif t == "audio_done":
                             session._audio_done_event.set()
                             if not session._ending_on_inactivity:
-                                if session._tts_streaming:
-                                    session._saw_early_audio_done = True
-                                else:
+                                done_id = msg.get("audio_id")
+                                if done_id is None:
+                                    done_id = session._audio_seq
+                                if isinstance(done_id, int) and done_id > session._last_played_audio_id:
+                                    session._last_played_audio_id = done_id
+                                if not session._tts_streaming and session._last_played_audio_id >= session._audio_seq:
                                     session.ai_speaking = False
                                     session.ai_stopped_at = time.time()
                                     if session._speak_watchdog and not session._speak_watchdog.done():
@@ -1189,7 +1205,8 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                             session._cancel_pending_hangup("reset")
                             session._ending_on_inactivity = False
                             session._tts_streaming = False
-                            session._saw_early_audio_done = False
+                            session._audio_seq = 0
+                            session._last_played_audio_id = 0
                             session.used_fillers.clear()
                             session.conversation_history = []
                             session.full_transcript = []
