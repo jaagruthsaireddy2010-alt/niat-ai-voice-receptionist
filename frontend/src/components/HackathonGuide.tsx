@@ -87,54 +87,54 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
               Hello, NIAT Solvers League Judge! 👋
             </h3>
             <p className="text-[13px] text-slate-200 leading-relaxed">
-              Meet <strong className="text-[#A7F3D0]">Priya</strong> — a real-time <strong className="text-white">AI Voice Receptionist</strong> for local businesses.{' '}
-              <strong className="text-amber-300">&ldquo;FitLife Gym&rdquo; is a sample demo only (not a live client).</strong>{' '}
-              Swap one config file to deploy for any <strong className="text-white">clinic, gym, or salon</strong> in minutes.
+              Welcome to <strong className="text-[#A7F3D0]">Priya</strong> — a live <strong className="text-white">AI Voice Receptionist</strong> that answers customer calls just like a real front-desk assistant.{' '}
+              <strong className="text-amber-300">Note: &ldquo;FitLife Gym&rdquo; is only a sample demo business and not a live client.</strong>{' '}
+              By simply changing one setup file, the exact same system can work for any <strong className="text-white">clinic, gym, salon, or local business</strong> in minutes.
             </p>
           </div>
 
-          {/* 5 Quick Steps */}
+          {/* 5 Simple Steps */}
           <div>
             <div className="hg-section-title">
-              <Mic size={14} /> How to Operate &amp; Test
+              <Mic size={14} /> How to Try &amp; Test the System
             </div>
             <div className="hg-steps">
               <div className="hg-step">
                 <span className="hg-step-num">1</span>
-                <div className="text-[12.5px] text-slate-200 leading-snug">
-                  <strong className="text-white">Act Like a Caller:</strong> Ask about pricing, timings, injuries, or{' '}
-                  <strong className="text-[#A7F3D0]">book a trial</strong>. Open <strong className="text-white">Demo FAQs</strong> (top-left) anytime.
+                <div className="text-[12.5px] text-slate-200 leading-relaxed">
+                  <strong className="text-white">Act Like a Real Customer:</strong> Call as someone asking about gym fees, timings, back pain, or{' '}
+                  <strong className="text-[#A7F3D0]">booking a free trial</strong>. Click <strong className="text-white">Demo FAQs</strong> (top-left) anytime for ready-made questions to say.
                 </div>
               </div>
 
               <div className="hg-step">
                 <span className="hg-step-num">2</span>
-                <div className="text-[12.5px] text-slate-200 leading-snug">
-                  <strong className="text-white">Start Call:</strong> Click the <strong className="text-[#A7F3D0]">Microphone button</strong> in{' '}
-                  <em>Connection Matrix</em> and allow mic access. Priya greets you automatically.
+                <div className="text-[12.5px] text-slate-200 leading-relaxed">
+                  <strong className="text-white">Start the Call:</strong> Pick your mic if needed, then click the round{' '}
+                  <strong className="text-[#A7F3D0]">Microphone button</strong> inside <em>Connection Matrix</em> and allow mic permission. Priya will greet you automatically.
                 </div>
               </div>
 
               <div className="hg-step">
                 <span className="hg-step-num">3</span>
-                <div className="text-[12.5px] text-slate-200 leading-snug">
-                  <strong className="text-white">Pick Any Language:</strong> Say <strong className="text-[#5eead4]">English, Hindi, Telugu, Kannada, Tamil, Marathi, or Bengali</strong>.
+                <div className="text-[12.5px] text-slate-200 leading-relaxed">
+                  <strong className="text-white">Choose Any Language:</strong> Speak in <strong className="text-[#5eead4]">English, Hindi, Telugu, Kannada, Tamil, Marathi, or Bengali</strong> — Priya switches immediately and replies naturally in that language.
                 </div>
               </div>
 
               <div className="hg-step">
                 <span className="hg-step-num">4</span>
-                <div className="text-[12.5px] text-slate-200 leading-snug">
-                  <strong className="text-white">Test Live Barge-In:</strong> <strong className="text-[#A7F3D0]">Speak over Priya mid-sentence</strong> — she stops instantly and handles your new question.
+                <div className="text-[12.5px] text-slate-200 leading-relaxed">
+                  <strong className="text-white">Interrupt Anytime:</strong> Try <strong className="text-[#A7F3D0]">speaking while Priya is still talking</strong> — she stops right away and listens to your new question, just like a real person.
                 </div>
               </div>
 
               <div className="hg-step hg-step-wide">
                 <span className="hg-step-num">5</span>
-                <div className="text-[12.5px] text-slate-200 leading-snug">
-                  <strong className="text-white">Post-Call Magic:</strong> Finish the call (or click Stop). The glowing{' '}
-                  <strong className="text-[#5eead4]">INFO</strong> button opens your <strong className="text-white">Call Summary</strong>, and the{' '}
-                  <strong className="text-[#5eead4]">Database icon</strong> beside it shows every saved call as a glowing capsule.
+                <div className="text-[12.5px] text-slate-200 leading-relaxed">
+                  <strong className="text-white">Check the Automatic Summary &amp; History:</strong> Finish your booking (or click Stop). The top-right{' '}
+                  <strong className="text-[#5eead4]">INFO</strong> button glows teal — click it to see the extracted <strong className="text-white">Call Summary</strong>. Then click the{' '}
+                  <strong className="text-[#5eead4]">Database icon</strong> beside it to browse every saved call in a clean card view.
                 </div>
               </div>
             </div>
@@ -143,78 +143,78 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
           {/* Core Features */}
           <div>
             <div className="hg-section-title">
-              <Sparkles size={14} /> Key Engineering Features
+              <Sparkles size={14} /> What Makes This System Special
             </div>
             <div className="hg-grid-2">
               <div className="hg-feature-card">
-                <div className="text-xs font-bold text-[#5eead4] mb-0.5">7-Language Live Voice</div>
-                <p className="text-[11.5px] text-slate-300 leading-snug">
-                  Live switching across <strong className="text-white">7 Indian languages</strong> with native scripts &amp; voice routing.
+                <div className="text-xs font-bold text-[#5eead4] mb-1">7-Language Live Voice</div>
+                <p className="text-[12px] text-slate-300 leading-relaxed">
+                  Switch smoothly across <strong className="text-white">7 Indian languages</strong> during a call, with natural local voices and proper scripts.
                 </p>
               </div>
               <div className="hg-feature-card">
-                <div className="text-xs font-bold text-sky-300 mb-0.5">Sub-1.5s Streaming Pipeline</div>
-                <p className="text-[11.5px] text-slate-300 leading-snug">
-                  Synthesizes <strong className="text-white">sentence 1</strong> concurrently while the LLM streams <strong className="text-white">sentence 2</strong>.
+                <div className="text-xs font-bold text-sky-300 mb-1">Fast Replies (~1.4 Seconds)</div>
+                <p className="text-[12px] text-slate-300 leading-relaxed">
+                  Priya starts <strong className="text-white">speaking the first sentence</strong> while the next part of her reply is still being prepared, avoiding long awkward pauses.
                 </p>
               </div>
               <div className="hg-feature-card">
-                <div className="text-xs font-bold text-violet-300 mb-0.5">Sub-Millisecond Local RAG</div>
-                <p className="text-[11.5px] text-slate-300 leading-snug">
-                  Zero-latency <strong className="text-white">BM25 retrieval</strong> grounded strictly in verified business FAQs.
+                <div className="text-xs font-bold text-violet-300 mb-1">Accurate Business Answers</div>
+                <p className="text-[12px] text-slate-300 leading-relaxed">
+                  Instantly pulls answers directly from the <strong className="text-white">verified business FAQ sheet</strong>, so Priya does not make up wrong prices or timings.
                 </p>
               </div>
               <div className="hg-feature-card">
-                <div className="text-xs font-bold text-amber-300 mb-0.5">Smart 10-Digit Phone Parser</div>
-                <p className="text-[11.5px] text-slate-300 leading-snug">
-                  Understands Indian spoken digits (<em>&ldquo;double seven six...&rdquo;</em>) and validates <strong className="text-white">all 10 digits</strong>.
+                <div className="text-xs font-bold text-amber-300 mb-1">Smart 10-Digit Phone Capture</div>
+                <p className="text-[12px] text-slate-300 leading-relaxed">
+                  Understands natural Indian number speech (like <em>&ldquo;double seven six...&rdquo;</em>) and confirms <strong className="text-white">all 10 digits</strong> before saving.
                 </p>
               </div>
               <div className="hg-feature-card">
-                <div className="text-xs font-bold text-emerald-300 mb-0.5">Auto Lead Scoring &amp; Hangup</div>
-                <p className="text-[11.5px] text-slate-300 leading-snug">
-                  Tags <strong className="text-white">Urgent / Hot / Normal</strong>, 3s cancelable auto-hangup, &amp; 15s silence handling.
+                <div className="text-xs font-bold text-emerald-300 mb-1">Auto Priority &amp; Smooth Call End</div>
+                <p className="text-[12px] text-slate-300 leading-relaxed">
+                  Tags callers as <strong className="text-white">Urgent, Hot, or Normal</strong>, ends after a 3-second countdown (cancels if you speak), and closes cleanly after 15s of silence.
                 </p>
               </div>
               <div className="hg-feature-card">
-                <div className="text-xs font-bold text-pink-300 mb-0.5">SQLite Call Capsule Database</div>
-                <p className="text-[11.5px] text-slate-300 leading-snug">
-                  Logs every call with <strong className="text-white">Call #, IST Date/Time, Intent, Priority &amp; Summary</strong>.
+                <div className="text-xs font-bold text-pink-300 mb-1">Saved Call History Database</div>
+                <p className="text-[12px] text-slate-300 leading-relaxed">
+                  Stores every call with <strong className="text-white">Call #, Date &amp; Time (IST), Duration, Priority, and Summary</strong> so staff never lose a customer lead.
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Pipeline */}
+          {/* How It Works Flow */}
           <div>
             <div className="hg-section-title">
-              <Cpu size={14} /> Real-Time Pipeline
+              <Cpu size={14} /> How Your Voice Flows Through the System
             </div>
             <div className="hg-pipeline">
-              <span className="hg-pipe-node">Browser Mic (16kHz PCM)</span>
+              <span className="hg-pipe-node">Your Mic</span>
               <ArrowRight size={14} className="text-slate-500" />
-              <span className="hg-pipe-node">FastAPI WebSockets</span>
+              <span className="hg-pipe-node">FastAPI Live Server</span>
               <ArrowRight size={14} className="text-slate-500" />
-              <span className="hg-pipe-node">Deepgram Nova-3 (STT)</span>
+              <span className="hg-pipe-node">Speech-to-Text (Deepgram)</span>
               <ArrowRight size={14} className="text-slate-500" />
-              <span className="hg-pipe-node">BM25 RAG + Phone Parser</span>
+              <span className="hg-pipe-node">FAQ Lookup + Phone Check</span>
               <ArrowRight size={14} className="text-slate-500" />
-              <span className="hg-pipe-node">Groq LLM Streaming</span>
+              <span className="hg-pipe-node">AI Brain (Groq LLM)</span>
               <ArrowRight size={14} className="text-slate-500" />
-              <span className="hg-pipe-node">Smallest.ai TTS (24kHz)</span>
+              <span className="hg-pipe-node">Voice Reply (Smallest.ai)</span>
               <ArrowRight size={14} className="text-slate-500" />
-              <span className="hg-pipe-node">React + SQLite</span>
+              <span className="hg-pipe-node">Live UI + SQLite DB</span>
             </div>
             <p className="text-[11.5px] text-slate-400 mt-1.5 flex items-center gap-1.5">
               <Layers size={13} className="text-[#5eead4] shrink-0" />
-              <strong className="text-slate-200">Twilio-ready</strong> (<code className="text-slate-300">/voice</code> &amp; <code className="text-slate-300">/tw-media</code>) for live 8kHz PSTN phone calls.
+              <strong className="text-slate-200">Ready for Real Phone Calls:</strong> Also connected to Twilio (<code className="text-slate-300">/voice</code> &amp; <code className="text-slate-300">/tw-media</code>) so real customers can dial a regular phone number and talk to Priya.
             </p>
           </div>
 
           {/* Sources & Tools */}
           <div>
             <div className="hg-section-title">
-              <Wrench size={14} /> Sources, Models &amp; Tools
+              <Wrench size={14} /> Tools &amp; Services Used
             </div>
             <div className="hg-sources-grid">
               <div className="hg-source-item">
@@ -226,34 +226,34 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
                 <span className="hg-source-val">Gemini, Antigravity, Cursor</span>
               </div>
               <div className="hg-source-item">
-                <span className="hg-source-label">STT</span>
-                <span className="hg-source-val">Deepgram Nova-3 Streaming</span>
+                <span className="hg-source-label">Speech-to-Text</span>
+                <span className="hg-source-val">Deepgram Nova-3 (Live)</span>
               </div>
               <div className="hg-source-item">
-                <span className="hg-source-label">TTS</span>
-                <span className="hg-source-val">Smallest.ai Lightning 24kHz</span>
+                <span className="hg-source-label">Text-to-Speech</span>
+                <span className="hg-source-val">Smallest.ai Lightning Voice</span>
               </div>
               <div className="hg-source-item">
-                <span className="hg-source-label">LLM</span>
+                <span className="hg-source-label">AI Model</span>
                 <span className="hg-source-val">Groq (GPT-OSS 20B / 120B)</span>
               </div>
               <div className="hg-source-item">
-                <span className="hg-source-label">Backend &amp; DB</span>
-                <span className="hg-source-val">FastAPI, BM25 RAG, SQLite</span>
+                <span className="hg-source-label">Backend &amp; Storage</span>
+                <span className="hg-source-val">FastAPI, Local FAQ Search, SQLite</span>
               </div>
               <div className="hg-source-item">
-                <span className="hg-source-label">Frontend</span>
+                <span className="hg-source-label">Web App</span>
                 <span className="hg-source-val">React 18, TypeScript, Vite</span>
               </div>
               <div className="hg-source-item">
-                <span className="hg-source-label">Telephony</span>
-                <span className="hg-source-val">Twilio Media Streams (8kHz)</span>
+                <span className="hg-source-label">Phone Line Support</span>
+                <span className="hg-source-val">Twilio Live Audio Streams</span>
               </div>
             </div>
 
             <div className="hg-disclaimer-box">
-              <strong className="text-amber-200">Disclaimer:</strong> Built 100% using{' '}
-              <strong>free-tier APIs</strong>, <strong>student subscriptions</strong>, and{' '}
+              <strong className="text-amber-200">Disclaimer:</strong> Built completely using{' '}
+              <strong>free-tier API credits</strong>, <strong>student subscriptions</strong>, and{' '}
               <strong>open-source tools</strong>.
             </div>
           </div>
@@ -266,10 +266,10 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
             <div className="p-3.5 rounded-xl bg-slate-900/80 border border-teal-400/25 hg-wildcard-grid text-[12px] text-slate-200 leading-relaxed">
               <div>
                 <div className="text-[10.5px] font-bold uppercase tracking-wider text-[#5eead4] mb-1">
-                  The Problem
+                  The Real-World Problem
                 </div>
                 <p>
-                  Local gyms, clinics &amp; salons <strong className="text-white">miss calls during rush hours</strong>. Rigid IVR menus lose Indian callers who prefer speaking in <strong className="text-white">regional languages</strong>.
+                  Local gyms, clinics, and salons run on a single front desk and often <strong className="text-white">miss phone calls during busy hours or evenings</strong>. Callers in India prefer speaking in their own language, and frustrating &ldquo;Press 1 for timings&rdquo; menus make them hang up and call a competitor.
                 </p>
               </div>
 
@@ -278,7 +278,7 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
                   What This Solves
                 </div>
                 <p>
-                  Priya answers <strong className="text-white">24/7 in 7 languages</strong>, uses verified FAQs, supports <strong className="text-white">live barge-in</strong>, checks 10-digit numbers, and auto-logs <strong className="text-white">structured leads</strong>.
+                  Priya answers <strong className="text-white">24/7 in 7 Indian languages</strong>, shares accurate business details, lets callers <strong className="text-white">interrupt naturally</strong>, verifies 10-digit phone numbers, and saves a clean <strong className="text-white">lead summary</strong> after every call so no customer is lost.
                 </p>
               </div>
 
@@ -287,7 +287,7 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
                   Why It Will Grow
                 </div>
                 <p>
-                  <strong className="text-white">~1.4s voice latency</strong> meets India&apos;s phone-first habit. Onboarding any new business takes <strong className="text-white">swapping one config + FAQ file</strong>.
+                  Fast AI voice replies (<strong className="text-white">~1.4s</strong>) are now affordable and natural, matching India&apos;s preference for <strong className="text-white">quick phone calls over web forms</strong>. Setting up a brand-new clinic or studio only takes <strong className="text-white">swapping one info and FAQ file</strong>, making it easy to scale to many businesses.
                 </p>
               </div>
             </div>
@@ -296,9 +296,9 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
           {/* Finals Closing Pitch */}
           <div className="hg-finals-note">
             <p className="text-[12.5px] text-slate-100 leading-relaxed">
-              <strong className="text-white">Note to the Panel:</strong> Engineered with concurrent TTS queues, live barge-in detection, and Twilio PSTN streaming.{' '}
+              <strong className="text-white">A Note to the Panel:</strong> There is a lot more engineering working quietly behind the scenes — from fast live voice streaming and instant interruption handling to real phone-call support for clinics and gyms.{' '}
               <strong className="text-[#A7F3D0]">
-                I&apos;d love the opportunity to demo Priya live on real phone calls at the NIAT Solvers League Finals.
+                I would truly appreciate the chance to advance to the NIAT Solvers League Finals, where I can demonstrate Priya working live on actual phone calls in front of you.
               </strong>{' '}
               Thank you for trying Priya!
             </p>
@@ -308,7 +308,7 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
         {/* Footer */}
         <div className="hg-modal-foot">
           <div className="hg-foot-meta">
-            <span>Reopen anytime from the top header · Started Nov 15 for NIAT Solvers League.</span>
+            <span>You can reopen this guide anytime from the top header · Started Nov 15 for the NIAT Solvers League.</span>
           </div>
           <button type="button" onClick={onClose} className="hg-proceed-btn">
             <span>I&apos;ve Read This — Enter App</span>
