@@ -14,11 +14,11 @@ load_dotenv()
 LANGUAGE_VOICE_MAP = {
     "en": "suri",
     "hi": "suri",
-    "ta": "mishka",
-    "te": "sravani",
-    "kn": "sravani",
-    "mr": "mishka",
-    "bn": "mishka",
+    "ta": "suri",
+    "te": "suri",
+    "kn": "suri",
+    "mr": "suri",
+    "bn": "suri",
 }
 
 DEFAULT_VOICE = "suri"

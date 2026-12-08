@@ -148,8 +148,7 @@ class ConversationSession:
         self._audio_done_event = asyncio.Event()
         self._tts_streaming = False
         self._saw_early_audio_done = False
-        self._tts_streaming = False
-        self._saw_early_audio_done = False
+        self.used_fillers: set = set()
 
     def _record_turn(self, role: str, content: str):
         if content and content.strip():
@@ -610,31 +609,10 @@ class ConversationSession:
         self.audio_manager.start_speaking()
         await self.send_status("processing")
 
-        # 1. Rotate filler phrases every turn so Priya never repeats "One moment."
-        from voice_assistant.app.constants import FILLER_SETS, FILLER_FIRST_TRIGGER, FILLER_INTERVAL
-        turn_num = self.question_count
+        # 1. Non-repeating per-language fillers (only fires if reply takes > FILLER_FIRST_TRIGGER)
+        from voice_assistant.app.constants import FILLER_FIRST_TRIGGER, FILLER_INTERVAL
         self.question_count += 1
-
-        if self.preferred_language and self.preferred_language != "en" and self.preferred_language in LANGUAGE_FILLERS:
-            base_set = LANGUAGE_FILLERS[self.preferred_language]
-            offset = turn_num % len(base_set)
-            current_set = base_set[offset:] + base_set[:offset]
-        else:
-            current_set = FILLER_SETS[turn_num % len(FILLER_SETS)]
-
-        # 2. Background filler timer (only fires if reply genuinely takes > FILLER_FIRST_TRIGGER)
-        async def filler_timer():
-            try:
-                await asyncio.sleep(FILLER_FIRST_TRIGGER)
-                idx = 0
-                while True:
-                    await self._tts_chunk_filler(current_set[idx % len(current_set)])
-                    await asyncio.sleep(FILLER_INTERVAL)
-                    idx += 1
-            except asyncio.CancelledError:
-                pass
-
-        timer_task = asyncio.create_task(filler_timer())
+        lang_code = self.preferred_language if self.preferred_language in LANGUAGE_FILLERS else "en"
 
         t_start = time.perf_counter()
         t_first_token: Optional[float] = None
@@ -648,6 +626,27 @@ class ConversationSession:
         first_queued = False
         first_audio_sent = False
         stopped_early = False
+
+        # 2. Background filler timer (audio-only, never shown in chatbox, never repeats a used phrase)
+        async def filler_timer():
+            try:
+                await asyncio.sleep(FILLER_FIRST_TRIGGER)
+                while not first_queued and not first_audio_sent and not self.audio_manager.is_interrupted:
+                    phrase = self._get_unused_filler(lang_code)
+                    if not phrase:
+                        return
+                    sent = await self._tts_chunk_filler(
+                        phrase, should_abort=lambda: first_queued or first_audio_sent
+                    )
+                    if sent:
+                        self.used_fillers.add(phrase)
+                    else:
+                        return
+                    await asyncio.sleep(FILLER_INTERVAL)
+            except asyncio.CancelledError:
+                pass
+
+        timer_task = asyncio.create_task(filler_timer())
 
         tts_queue: asyncio.Queue = asyncio.Queue()
 
@@ -840,9 +839,20 @@ class ConversationSession:
 
         self._speak_watchdog = asyncio.create_task(_clear())
 
-    async def _tts_chunk_filler(self, phrase: str):
+    def _get_unused_filler(self, lang_code: str) -> Optional[str]:
+        """Return the next filler in lang_code not yet spoken during this call, or None."""
+        pool = LANGUAGE_FILLERS.get(lang_code) or LANGUAGE_FILLERS.get("en", [])
+        for phrase in pool:
+            if phrase not in self.used_fillers:
+                return phrase
+        return None
+
+    async def _tts_chunk_filler(self, phrase: str, should_abort=None) -> bool:
         try:
-            cache_key = f"{phrase}_{self.audio_encoding}_{self.tts_sample_rate}"
+            if self.audio_manager.is_interrupted or (should_abort and should_abort()):
+                return False
+
+            cache_key = f"{tts_service._current_voice}_{phrase}_{self.audio_encoding}_{self.tts_sample_rate}"
             if cache_key in FILLER_AUDIO_CACHE:
                 filler_audio = FILLER_AUDIO_CACHE[cache_key]
             else:
@@ -854,14 +864,18 @@ class ConversationSession:
                 )
                 FILLER_AUDIO_CACHE[cache_key] = filler_audio
 
-            if not self.audio_manager.is_interrupted:
-                if self.is_twilio:
-                    await self._send_twilio_audio(filler_audio)
-                else:
-                    await self.send_message(self.audio_manager.create_audio_message(filler_audio, is_final=True))
-                safe_print(f"[Filler] Sent phrase: '{phrase}'")
+            if self.audio_manager.is_interrupted or (should_abort and should_abort()):
+                return False
+
+            if self.is_twilio:
+                await self._send_twilio_audio(filler_audio)
+            else:
+                await self.send_message(self.audio_manager.create_audio_message(filler_audio, is_final=True))
+            safe_print(f"[Filler] Sent phrase: '{phrase}'")
+            return True
         except Exception as e:
             safe_print(f"[Filler] generation failed: {e}")
+            return False
 
     async def _tts_chunk(self, text: str) -> bool:
         try:
@@ -1172,6 +1186,7 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                             session._ending_on_inactivity = False
                             session._tts_streaming = False
                             session._saw_early_audio_done = False
+                            session.used_fillers.clear()
                             session.conversation_history = []
                             session.full_transcript = []
                             session.is_processing = False

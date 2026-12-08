@@ -15,6 +15,6 @@ FILLER_SETS = [
     ["Right, let me check.", "Going over the details...", "Just a moment more..."],
 ]
 
-# Only trigger a filler if the real reply hasn't started after 1.4 seconds
-FILLER_FIRST_TRIGGER = 1.4
+# Only trigger a filler if the real reply hasn't started after 1.0 second
+FILLER_FIRST_TRIGGER = 1.0
 FILLER_INTERVAL      = 2.8
