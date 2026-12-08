@@ -677,6 +677,12 @@ class ConversationSession:
                 safe_print(f"[Phone Parser] Partial: {self.phone_buffer} ({len(self.phone_buffer)}/10)")
             if phone_note:
                 llm_user_text = f"{user_text}\n{phone_note}"
+            elif self.collected_phone:
+                spaced_phone = " ".join(self.collected_phone)
+                llm_user_text = (
+                    f"{user_text}\n"
+                    f"[Phone already confirmed: {spaced_phone}. Do NOT ask for the phone number again.]"
+                )
 
             # Retrieve local business facts in <1ms (skipped while collecting phone digits)
             rag_context = "" if asking_phone else rag_service.retrieve(user_text)
