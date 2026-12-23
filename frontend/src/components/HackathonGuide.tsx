@@ -26,7 +26,7 @@ export const EntryGateOverlay: React.FC<EntryGateProps> = ({ onOpenReadme }) => 
     <div className="hg-gate-box">
       <div className="hg-gate-badge">
         <Sparkles size={13} />
-        NIAT Solvers League Submission · Jaagruthsai Reddy J P
+        Hackathon Submission · Jaagruthsai Reddy J P
       </div>
 
       <button type="button" onClick={onOpenReadme} className="hg-red-btn">
@@ -84,7 +84,7 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
           {/* Greeting */}
           <div className="hg-hero">
             <h3 className="text-sm font-bold text-white mb-1">
-              Hello, NIAT Solvers League Judge! 👋
+              Hello, Hackathon Judge! 👋
             </h3>
             <p className="text-[13px] text-slate-200 leading-relaxed">
               Welcome to <strong className="text-[#A7F3D0]">Priya</strong> — a live <strong className="text-white">AI Voice Receptionist</strong> that answers customer calls just like a real front-desk assistant.{' '}
@@ -298,7 +298,7 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
             <p className="text-[12.5px] text-slate-100 leading-relaxed">
               <strong className="text-white">A Note to the Panel:</strong> There is a lot more engineering working quietly behind the scenes — from fast live voice streaming and instant interruption handling to real phone-call support for clinics and gyms.{' '}
               <strong className="text-[#A7F3D0]">
-                I would truly appreciate the chance to advance to the NIAT Solvers League Finals, where I can demonstrate Priya working live on actual phone calls in front of you.
+                I would truly appreciate the chance to advance to the Hackathon Finals, where I can demonstrate Priya working live on actual phone calls in front of you.
               </strong>{' '}
               Thank you for trying Priya!
             </p>
@@ -308,7 +308,7 @@ export const JudgeReadmeModal: React.FC<ReadmeModalProps> = ({ onClose }) => (
         {/* Footer */}
         <div className="hg-modal-foot">
           <div className="hg-foot-meta">
-            <span>You can reopen this guide anytime from the top header · Started Nov 15 for the NIAT Solvers League.</span>
+            <span>You can reopen this guide anytime from the top header · Built for Hackathon Judges.</span>
           </div>
           <button type="button" onClick={onClose} className="hg-proceed-btn">
             <span>I&apos;ve Read This — Enter App</span>
