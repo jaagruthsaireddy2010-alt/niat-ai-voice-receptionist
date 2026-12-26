@@ -10,6 +10,12 @@ import {
   X,
   Calendar,
   Clock,
+  Download,
+  Send,
+  BarChart3,
+  Globe,
+  Flame,
+  TrendingDown,
 } from 'lucide-react'
 import { buildWhatsAppMessage, CallSummary } from './CallSummaryPanel'
 import './CallDatabasePage.css'
@@ -28,11 +34,55 @@ interface CallDatabasePageProps {
   onBack: () => void
 }
 
+type PriorityFilter = 'All' | 'Urgent' | 'Hot' | 'Normal'
+
+const PRIYA_RATE_INR_PER_MIN = 1.6
+const COMPETITOR_RATE_INR_PER_MIN = 12.0
+
 function getApiBase(): string {
   const raw = import.meta.env.VITE_BACKEND_URL || 'localhost:8000'
   if (/^https?:\/\//.test(raw)) return raw.replace(/\/$/, '')
   const proto = raw.includes('localhost') || raw.includes('127.0.0.1') ? 'http' : 'https'
   return `${proto}://${raw.replace(/\/$/, '')}`
+}
+
+function parseDurationSeconds(duration?: string): number {
+  if (!duration) return 0
+  const clean = duration.trim().toLowerCase()
+  if (!clean || clean === '—' || clean === '-') return 0
+
+  const colonMatch = clean.match(/^(\d+):(\d{1,2})$/)
+  if (colonMatch) {
+    return parseInt(colonMatch[1], 10) * 60 + parseInt(colonMatch[2], 10)
+  }
+
+  let total = 0
+  const minMatch = clean.match(/(\d+(?:\.\d+)?)\s*m/)
+  const secMatch = clean.match(/(\d+(?:\.\d+)?)\s*s/)
+  if (minMatch) total += parseFloat(minMatch[1]) * 60
+  if (secMatch) total += parseFloat(secMatch[1])
+  if (minMatch || secMatch) return Math.round(total)
+
+  const rawNum = parseFloat(clean)
+  return Number.isFinite(rawNum) ? Math.round(rawNum) : 0
+}
+
+function formatTotalDuration(totalSeconds: number): string {
+  if (totalSeconds <= 0) return '0m 0s'
+  const mins = Math.floor(totalSeconds / 60)
+  const secs = totalSeconds % 60
+  return `${mins}m ${secs}s`
+}
+
+function normalizePriority(priority?: string): 'Urgent' | 'Hot' | 'Normal' {
+  if (priority === 'Urgent') return 'Urgent'
+  if (priority === 'Hot') return 'Hot'
+  return 'Normal'
+}
+
+function csvCell(value: unknown): string {
+  const str = String(value ?? '').replace(/\r?\n/g, ' ').replace(/"/g, '""')
+  return `"${str}"`
 }
 
 export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
@@ -41,7 +91,11 @@ export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('All')
+  const [languageFilter, setLanguageFilter] = useState<string>('All')
+  const [showAnalytics, setShowAnalytics] = useState(true)
   const [copied, setCopied] = useState(false)
+  const [exported, setExported] = useState(false)
 
   const apiBase = useMemo(() => getApiBase(), [])
 
@@ -65,11 +119,54 @@ export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
     fetchCalls()
   }, [fetchCalls])
 
+  const priorityCounts = useMemo(() => {
+    const counts = { All: calls.length, Urgent: 0, Hot: 0, Normal: 0 }
+    for (const c of calls) {
+      counts[normalizePriority(c.priority)] += 1
+    }
+    return counts
+  }, [calls])
+
+  const availableLanguages = useMemo(() => {
+    const set = new Set<string>()
+    for (const c of calls) {
+      const lang = c.language?.trim()
+      if (lang && lang !== '—') set.add(lang)
+    }
+    return Array.from(set).sort()
+  }, [calls])
+
+  const analytics = useMemo(() => {
+    const totalSeconds = calls.reduce((sum, c) => sum + parseDurationSeconds(c.duration), 0)
+    const billableMinutes = totalSeconds > 0 ? totalSeconds / 60 : calls.length * 1.0
+    const isEstimated = totalSeconds === 0 && calls.length > 0
+    const priyaCost = billableMinutes * PRIYA_RATE_INR_PER_MIN
+    const competitorCost = billableMinutes * COMPETITOR_RATE_INR_PER_MIN
+    const savings = Math.max(0, competitorCost - priyaCost)
+    const highIntentCount = priorityCounts.Urgent + priorityCounts.Hot
+
+    return {
+      totalSeconds,
+      isEstimated,
+      priyaCost,
+      competitorCost,
+      savings,
+      highIntentCount,
+      languageCount: availableLanguages.length,
+    }
+  }, [calls, priorityCounts, availableLanguages])
+
   const filteredCalls = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return calls
-    return calls.filter(c =>
-      [
+    return calls.filter(c => {
+      if (priorityFilter !== 'All' && normalizePriority(c.priority) !== priorityFilter) {
+        return false
+      }
+      if (languageFilter !== 'All' && (c.language?.trim() || '') !== languageFilter) {
+        return false
+      }
+      if (!q) return true
+      return [
         `#${c.call_number}`,
         c.call_date,
         c.call_time,
@@ -85,8 +182,8 @@ export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
         .join(' ')
         .toLowerCase()
         .includes(q)
-    )
-  }, [calls, query])
+    })
+  }, [calls, query, priorityFilter, languageFilter])
 
   const selectedCall = useMemo(
     () => calls.find(c => c.id === selectedId) || null,
@@ -102,6 +199,68 @@ export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
     } catch {
       /* clipboard blocked */
     }
+  }
+
+  const handleSendWhatsApp = (call: SavedCallRecord) => {
+    const text = `*Call #${call.call_number} · ${call.call_date} ${call.call_time}*\n` + buildWhatsAppMessage(call)
+    const url = `https://wa.me/?text=${encodeURIComponent(text)}`
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+
+  const handleExportCsv = () => {
+    const rows = filteredCalls.length > 0 ? filteredCalls : calls
+    if (rows.length === 0) return
+
+    const headers = [
+      'Call #',
+      'Date',
+      'Time',
+      'Name',
+      'Phone',
+      'Priority',
+      'Intent',
+      'Language',
+      'Duration',
+      'Tags',
+      'About',
+      'Conclusion',
+    ]
+
+    const lines = [
+      headers.map(csvCell).join(','),
+      ...rows.map(c =>
+        [
+          `#${c.call_number}`,
+          c.call_date,
+          c.call_time,
+          c.name || '',
+          c.phone || '',
+          normalizePriority(c.priority),
+          c.intent || '',
+          c.language || '',
+          c.duration || '',
+          (c.tags || []).join(' | '),
+          c.about || '',
+          c.conclusion || '',
+        ]
+          .map(csvCell)
+          .join(',')
+      ),
+    ]
+
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    const stamp = new Date().toISOString().slice(0, 10)
+    link.href = url
+    link.download = `priya-call-leads-${stamp}.csv`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+
+    setExported(true)
+    setTimeout(() => setExported(false), 1800)
   }
 
   const handleDelete = async (callId: number) => {
@@ -146,17 +305,36 @@ export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
             <div>
               <h1 className="water-title">JAAGRUTHSAI REDDY J P - CALL DATABASE</h1>
               <p className="text-[11px] text-[#A7F3D0]/60 font-medium tracking-widest uppercase">
-                Saved Call Capsules
+                Saved Call Capsules &amp; Live ROI CRM
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="db-stat-pill">
             <span className="w-1.5 h-1.5 rounded-full bg-[#22e5d0] animate-pulse" />
             {calls.length} {calls.length === 1 ? 'Call' : 'Calls'} Saved
           </span>
+          <button
+            type="button"
+            onClick={() => setShowAnalytics(prev => !prev)}
+            className="db-refresh-btn"
+            title="Toggle Live Cost & ROI Analytics"
+          >
+            <BarChart3 size={13} />
+            <span>{showAnalytics ? 'Hide ROI' : 'Show ROI'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={calls.length === 0}
+            className="db-refresh-btn disabled:opacity-40 disabled:cursor-not-allowed"
+            title="Export filtered leads as CSV"
+          >
+            {exported ? <Check size={13} className="text-emerald-300" /> : <Download size={13} />}
+            <span>{exported ? 'Exported!' : 'Export CSV'}</span>
+          </button>
           <button type="button" onClick={fetchCalls} className="db-refresh-btn" title="Refresh records">
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
             <span>Refresh</span>
@@ -165,8 +343,74 @@ export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
       </header>
 
       <main className="db-main">
-        {/* ── Search Bar ── */}
-        <div className="db-toolbar">
+        {/* ── Live Cost & ROI Analytics Panel ── */}
+        {showAnalytics && (
+          <section
+            aria-label="Live Cost and ROI Analytics"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4"
+          >
+            <div className="rounded-xl bg-[#0B0F14]/90 border border-amber-400/25 px-4 py-3 shadow-[0_0_16px_rgba(245,158,11,0.08)]">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-amber-300/80">
+                <span>High-Priority Leads</span>
+                <Flame size={13} />
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="text-xl font-bold text-white font-mono">{analytics.highIntentCount}</span>
+                <span className="text-[11px] text-slate-400">
+                  {priorityCounts.Urgent} Urgent · {priorityCounts.Hot} Hot
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#0B0F14]/90 border border-cyan-400/25 px-4 py-3 shadow-[0_0_16px_rgba(34,229,208,0.08)]">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-cyan-300/80">
+                <span>Talk Time &amp; Languages</span>
+                <Globe size={13} />
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="text-xl font-bold text-white font-mono">
+                  {analytics.isEstimated ? `~${calls.length}m` : formatTotalDuration(analytics.totalSeconds)}
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  {analytics.languageCount} {analytics.languageCount === 1 ? 'lang' : 'langs'} logged
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#0B0F14]/90 border border-emerald-400/30 px-4 py-3 shadow-[0_0_16px_rgba(62,180,137,0.12)]">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-300/85">
+                <span>Priya API Cost</span>
+                <span className="font-mono text-[10px] text-emerald-200">₹1.60/min</span>
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="text-xl font-bold text-emerald-300 font-mono">
+                  ₹{analytics.priyaCost.toFixed(2)}
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  vs ₹{analytics.competitorCost.toFixed(2)} (Vapi/Retell)
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#0B0F14]/90 border border-[#22e5d0]/35 px-4 py-3 shadow-[0_0_18px_rgba(34,229,208,0.14)]">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#22e5d0]">
+                <span>Estimated Savings</span>
+                <TrendingDown size={13} />
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="text-xl font-bold text-[#22e5d0] font-mono">
+                  ₹{analytics.savings.toFixed(2)}
+                </span>
+                <span className="text-[11px] text-emerald-300/85 font-medium">
+                  86% lower cost
+                </span>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ── Search Bar & Mini-CRM Filters ── */}
+        <div className="db-toolbar flex-wrap gap-3">
           <div className="db-search-wrap">
             <Search size={14} className="db-search-icon" />
             <input
@@ -177,9 +421,50 @@ export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
               className="db-search"
             />
           </div>
-          <p className="text-xs text-slate-400">
-            Click any capsule to glow &amp; view complete call summary
-          </p>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(['All', 'Urgent', 'Hot', 'Normal'] as PriorityFilter[]).map(level => {
+              const active = priorityFilter === level
+              const activeStyle =
+                level === 'Urgent'
+                  ? 'bg-red-500/20 text-red-200 border-red-400/50'
+                  : level === 'Hot'
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
+                  : level === 'Normal'
+                  ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
+                  : 'bg-[#22e5d0]/20 text-[#A7F3D0] border-[#22e5d0]/50'
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => setPriorityFilter(level)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                    active
+                      ? activeStyle
+                      : 'bg-white/5 text-slate-400 border-white/10 hover:text-white hover:border-white/25'
+                  }`}
+                >
+                  {level} <span className="opacity-70 font-mono">({priorityCounts[level]})</span>
+                </button>
+              )
+            })}
+
+            {availableLanguages.length > 1 && (
+              <select
+                value={languageFilter}
+                onChange={e => setLanguageFilter(e.target.value)}
+                aria-label="Filter calls by language"
+                className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#0B0F14] text-slate-200 border border-white/15 focus:outline-none focus:border-[#22e5d0]/50"
+              >
+                <option value="All">All Languages</option>
+                {availableLanguages.map(lang => (
+                  <option key={lang} value={lang}>
+                    {lang}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
 
         {error && (
@@ -198,8 +483,21 @@ export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
             <p className="text-sm font-medium text-slate-300">
               {calls.length === 0
                 ? 'No calls saved yet. Complete a call and it will appear here as Capsule #1.'
-                : 'No calls match your search.'}
+                : 'No calls match your current search or filter.'}
             </p>
+            {(query || priorityFilter !== 'All' || languageFilter !== 'All') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('')
+                  setPriorityFilter('All')
+                  setLanguageFilter('All')
+                }}
+                className="mt-3 px-3 py-1 rounded-full text-xs bg-white/10 text-[#A7F3D0] hover:bg-white/15 transition-colors"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         ) : (
           <div className="db-workspace">
@@ -339,11 +637,21 @@ export default function CallDatabasePage({ onBack }: CallDatabasePageProps) {
                     <footer className="cs-foot">
                       <button
                         type="button"
-                        onClick={() => handleCopy(selectedCall)}
+                        onClick={() => handleSendWhatsApp(selectedCall)}
                         className="cs-send"
+                        title="Open formatted owner alert in WhatsApp"
                       >
-                        {copied ? <Check size={15} /> : <Copy size={15} />}
-                        {copied ? 'Copied Summary!' : 'Copy Full Info'}
+                        <Send size={14} />
+                        WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(selectedCall)}
+                        className="cs-icon-btn hover:text-[#22e5d0] hover:border-[#22e5d0]/40"
+                        title={copied ? 'Copied!' : 'Copy full summary'}
+                        aria-label="Copy full summary"
+                      >
+                        {copied ? <Check size={15} className="text-emerald-300" /> : <Copy size={15} />}
                       </button>
                       <button
                         type="button"
