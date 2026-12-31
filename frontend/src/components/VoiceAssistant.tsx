@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { Mic, ChevronDown, TerminalSquare, ClipboardCopy, CheckCircle2, Headphones, Activity, User, Database, BookOpen } from 'lucide-react'
+import { Mic, ChevronDown, TerminalSquare, ClipboardCopy, CheckCircle2, Headphones, Activity, User, Database, BookOpen, Users, LogOut } from 'lucide-react'
+import { getAccessToken, getWsBase, UserProfile } from '../lib_temp/api'
 import CallSummaryPanel, { buildWhatsAppMessage, CallSummary, SendStatus } from './CallSummaryPanel'
 import CallDatabasePage from './CallDatabasePage'
 import { EntryGateOverlay, JudgeReadmeModal, MicConfirmModal, MicSelectModal, DemoFaqSidebar } from './HackathonGuide'
@@ -208,7 +209,19 @@ class StreamingAudioPlayer {
 }
 
 
-const VoiceAssistant: React.FC = () => {
+interface VoiceAssistantProps {
+  profile: UserProfile
+  isOwner: boolean
+  onOpenViewers: () => void
+  onSignOut: () => void
+}
+
+const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
+  profile,
+  isOwner,
+  onOpenViewers,
+  onSignOut,
+}) => {
   const [status, setStatus] = useState<Status>('idle')
   const [messages, setMessages] = useState<Message[]>([])
   const [liveTranscript, setLiveTranscript] = useState('')
@@ -562,13 +575,15 @@ const VoiceAssistant: React.FC = () => {
     } catch (err) { console.error('[WS]', err) }
   }, [addMessage, addDebug, onAudioDone, replaceFillerMessage, clearHangupCountdown])
 
-  const connectWebSocket = useCallback((sessionId: string): Promise<void> => {
+  const connectWebSocket = useCallback(async (sessionId: string): Promise<void> => {
+    const token = await getAccessToken()
+    if (!token) {
+      throw new Error('Session expired. Please log in again.')
+    }
     return new Promise((resolve, reject) => {
-      const rawBackendUrl = import.meta.env.VITE_BACKEND_URL || 'localhost:8000'
-      const backendUrl = rawBackendUrl.replace(/^https?:\/\//, '')
-      const protocol = rawBackendUrl.includes('localhost') ? 'ws' : 'wss'
-      const url = `${protocol}://${backendUrl}/ws/${sessionId}`
-      addDebug(`Connecting: ${url}`)
+      const wsBase = getWsBase()
+      const url = `${wsBase}/ws/${sessionId}?token=${encodeURIComponent(token)}`
+      addDebug(`Connecting: ${wsBase}/ws/${sessionId}`)
       const ws = new WebSocket(url)
       wsRef.current = ws
       let resolved = false
@@ -935,7 +950,19 @@ const VoiceAssistant: React.FC = () => {
               <span>README</span>
             </button>
 
-            {/* Small icon-only button beside INFO to open the Call Database page */}
+            {isOwner && (
+              <button
+                type="button"
+                onClick={onOpenViewers}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#22e5d0]/40 bg-[#22e5d0]/10 text-[#A7F3D0] text-[12px] font-semibold hover:bg-[#22e5d0]/20 transition-all"
+                title="Open Owner Viewers Panel"
+              >
+                <Users size={14} />
+                <span>Viewers</span>
+              </button>
+            )}
+
+            {/* Open Call Database page */}
             <button
               type="button"
               onClick={openDatabasePage}
@@ -944,6 +971,16 @@ const VoiceAssistant: React.FC = () => {
               aria-label="Open Call Database"
             >
               <Database size={15} />
+            </button>
+
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="p-2 rounded-full border border-[#1F2937] bg-[#111827] text-gray-400 hover:text-red-300 hover:border-red-400/50 transition-all"
+              title={`Sign out (${profile.email})`}
+              aria-label="Sign out"
+            >
+              <LogOut size={15} />
             </button>
 
             {/* INFO button — stays unlit until call info saves, glows once saved */}

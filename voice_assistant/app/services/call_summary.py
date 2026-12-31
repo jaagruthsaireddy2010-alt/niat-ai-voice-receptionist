@@ -1,7 +1,5 @@
 """
-Post-call summary extractor and closing-turn detector.
-Reads the entire conversation transcript after the call concludes and returns
-structured English fields for the Call Summary card.
+Post-call summary extractor, lead detector, and closing-turn detector.
 """
 
 import json
@@ -25,102 +23,67 @@ Return ONLY a single valid JSON object with these exact keys:
 {
   "name": "",
   "phone": "",
+  "email": "",
   "about": "",
   "conclusion": "",
   "priority": "Normal",
   "intent": "General",
+  "is_lead": false,
   "tags": []
 }
 
 Rules:
 - "name": Caller's name written in clean English letters (e.g. "Vikram"). Leave "" if never shared.
-- "phone": Caller's 10-digit Indian mobile number formatted as "+91 XXXXX XXXXX" (e.g. "+91 77600 21662"). Extract from digits or spoken words like "double seven six...". Leave "" if never shared.
+- "phone": Caller's 10-digit Indian mobile number formatted as "+91 XXXXX XXXXX". Leave "" if never shared.
+- "email": Caller's email address if shared, otherwise "".
 - "about": 1 short, clear sentence in English summarizing what the caller asked about or requested.
 - "conclusion": 1 short, clear sentence in English stating the final outcome, preferred time if any, and next step.
-- "priority": MUST be exactly one of:
-  - "Urgent" (caller mentions an injury, pain, medical/physio issue, complaint, or needs immediate same-day attention)
-  - "Hot" (caller wants to join, book a membership/PT/trial today or tomorrow, or confirmed callback details)
-  - "Normal" (general enquiry, checking prices/timings, or casual browsing)
-- "intent": MUST be exactly one of: "Booking", "Pricing", "Injury/Medical", "Complaint", "General".
-- "tags": Array of 1 to 3 short English labels (1-2 words each, e.g. ["Annual Plan", "Callback", "Confirmed"]).
-- ALWAYS write all fields in English even if the call was in Hindi, Telugu, Tamil, Kannada, Marathi, or Bengali.
+- "priority": MUST be one of "Urgent", "Hot", or "Normal".
+- "intent": MUST be one of "Booking", "Pricing", "Injury/Medical", "Complaint", "General".
+- "is_lead": true ONLY if the caller shared a phone number OR shared an email OR asked for a booking, trial, appointment, or callback. Otherwise false.
+- "tags": Array of 1 to 3 short English labels (1-2 words each).
+- ALWAYS write all fields in English even if the call was in another Indian language.
 - Output ONLY raw JSON. No markdown fences, no commentary."""
 
-# Closing phrases across all 7 languages — works even when a phone number or gym name sits in the sentence
 _CLOSING_PHRASES = (
-    # English
-    "contact you",
-    "reach out to you",
-    "get in touch",
-    "call you back",
-    "call you soon",
-    "choosing fitlife",
-    "thank you for choosing",
-    "thanks for choosing",
-    "have a great day",
-    "have a wonderful day",
-    "have a nice day",
-    "have a good day",
-    "see you soon",
-    "goodbye",
-    # Hindi
-    "संपर्क करेंगे",
-    "संपर्क करूँगी",
-    "कॉल करेंगे",
-    "चुनने के लिए",
-    "आपका दिन शुभ",
-    "अलविदा",
-    # Telugu
-    "సంప్రదిస్తాం",
-    "సంప్రదిస్తాము",
-    "కాల్ చేస్తాం",
-    "కాల్ చేస్తాము",
-    "ఫోన్ చేస్తాం",
-    "ఫోన్ చేస్తాము",
-    "ఎంచుకున్నందుకు",
-    "మంచి రోజు",
-    "శుభ దినం",
-    # Tamil
-    "தொடர்பு கொள்வோம்",
-    "தொடர்புகொள்வோம்",
-    "அழைப்போம்",
-    "தேர்ந்தெடுத்ததற்கு",
-    "நல்ல நாள்",
-    # Kannada
-    "ಸಂಪರ್ಕಿಸುತ್ತೇವೆ",
-    "ಸಂಪರ್ಕಿಸ್ತೇವೆ",
-    "ಕರೆ ಮಾಡುತ್ತೇವೆ",
-    "ಆಯ್ಕೆ ಮಾಡಿದ್ದಕ್ಕಾಗಿ",
-    "ಶುಭ ದಿನ",
-    # Marathi
-    "संपर्क साधू",
-    "संपर्क करू",
-    "कॉल करू",
-    "निवडल्याबद्दल",
-    "तुमचा दिवस शुभ",
-    # Bengali
-    "যোগাযোগ করব",
-    "কল করব",
-    "বেছে নেওয়ার জন্য",
-    "আপনার দিনটি শুভ",
-    "শুভ দিন",
+    "contact you", "reach out to you", "get in touch", "call you back", "call you soon",
+    "choosing fitlife", "thank you for choosing", "thanks for choosing",
+    "have a great day", "have a wonderful day", "have a nice day", "have a good day",
+    "see you soon", "goodbye",
+    "संपर्क करेंगे", "संपर्क करूँगी", "कॉल करेंगे", "चुनने के लिए", "आपका दिन शुभ", "अलविदा",
+    "సంప్రదిస్తాం", "సంప్రదిస్తాము", "కాల్ చేస్తాం", "కాల్ చేస్తాము", "ఫోన్ చేస్తాం", "ఫోన్ చేస్తాము", "ఎంచుకున్నందుకు", "మంచి రోజు", "శుభ దినం",
+    "தொடர்பு கொள்வோம்", "தொடர்புகொள்வோம்", "அழைப்போம்", "தேர்ந்தெடுத்ததற்கு", "நல்ல நாள்",
+    "ಸಂಪರ್ಕಿಸುತ್ತೇವೆ", "ಸಂಪರ್ಕಿಸ್ತೇವೆ", "ಕರೆ ಮಾಡುತ್ತೇವೆ", "ಆಯ್ಕೆ ಮಾಡಿದ್ದಕ್ಕಾಗಿ", "ಶುಭ ದಿನ",
+    "संपर्क साधू", "संपर्क करू", "कॉल करू", "निवडल्याबद्दल", "तुमचा दिवस शुभ",
+    "যোগাযোগ করব", "কল করব", "বেছে নেওয়ার জন্য", "আপনার দিনটি শুভ", "শুভ দিন",
 )
+
+_LEAD_KEYWORDS = (
+    "book", "booking", "appointment", "callback", "call back", "call me",
+    "contact me", "schedule", "free trial", "book a trial", "want to join",
+    "बुक", "बुकिंग", "कॉल बैक", "कॉल करना", "संपर्क",
+    "బుక్", "కాల్ బ్యాక్", "బుకింగ్",
+    "புக்", "கால் பேக்",
+    "ಬುಕ್", "ಕಾಲ್ ಬ್ಯಾಕ್",
+    "बुक करा", "कॉल बॅक",
+    "বুক", "কল ব্যাক",
+)
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_PHONE_RE = re.compile(r"\b[6-9]\d{9}\b")
 
 
 def is_closing_reply(text: str) -> bool:
-    """Return True when Priya ends with the final callback/closing message (not a question)."""
     if not text:
         return False
     stripped = text.strip()
     if stripped.endswith("?"):
         return False
-    # Check everything after the last question mark so an earlier question doesn't block a real closing
     tail = stripped.rsplit("?", 1)[-1].lower()
     return any(phrase in tail for phrase in _CLOSING_PHRASES)
 
 
 def _parse_json_object(raw: str) -> dict:
-    """Safely extract a JSON object from raw LLM output."""
     if not raw:
         return {}
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
@@ -141,6 +104,31 @@ def _parse_json_object(raw: str) -> dict:
     return {}
 
 
+def _detect_is_lead(
+    full_transcript: List[Dict[str, str]],
+    result: Dict[str, object],
+    raw_llm_flag: object,
+    known_phone: Optional[str],
+) -> bool:
+    if isinstance(raw_llm_flag, bool) and raw_llm_flag:
+        return True
+    if isinstance(raw_llm_flag, str) and raw_llm_flag.strip().lower() == "true":
+        return True
+    if result.get("phone") or result.get("email") or known_phone:
+        return True
+    if result.get("intent") == "Booking":
+        return True
+
+    user_text = " ".join(
+        (m.get("content") or "") for m in full_transcript if m.get("role") == "user"
+    )
+    compact_user = user_text.replace(" ", "").replace("-", "")
+    if _EMAIL_RE.search(user_text) or _PHONE_RE.search(compact_user):
+        return True
+    lower_user = user_text.lower()
+    return any(kw in lower_user for kw in _LEAD_KEYWORDS)
+
+
 async def extract_call_summary(
     llm_service,
     full_transcript: List[Dict[str, str]],
@@ -148,7 +136,6 @@ async def extract_call_summary(
     known_phone: Optional[str] = None,
     ended_reason: str = "completed",
 ) -> Dict[str, object]:
-    """Send the complete call transcript to the LLM and parse structured JSON fields."""
     if not full_transcript:
         return {}
 
@@ -167,8 +154,7 @@ async def extract_call_summary(
     if ended_reason == "inactivity":
         extra_note = (
             "\n\nNOTE: This call ended early because the caller stopped responding for 15 seconds. "
-            "Extract ONLY details explicitly shared before the drop, leave unshared fields as empty strings \"\", "
-            "and mention in 'conclusion' that the call ended due to caller inactivity."
+            "Extract ONLY details explicitly shared before the drop."
         )
 
     messages = [
@@ -179,7 +165,6 @@ async def extract_call_summary(
         },
     ]
 
-    # Always try the already-working main model first, then fast Groq fallbacks
     candidate_models = [llm_service.model]
     if getattr(llm_service, "provider", "") == "groq":
         for fallback in ("openai/gpt-oss-20b",):
@@ -214,26 +199,28 @@ async def extract_call_summary(
             print(f"[Summary] Model {model_name} failed: {e}")
 
     result: Dict[str, object] = {}
-    for key in ("name", "phone", "about", "conclusion"):
+    for key in ("name", "phone", "email", "about", "conclusion"):
         val = str(data.get(key) or "").strip()
         if val:
             result[key] = val
 
+    if not result.get("email"):
+        user_text = " ".join(
+            (m.get("content") or "") for m in full_transcript if m.get("role") == "user"
+        )
+        email_match = _EMAIL_RE.search(user_text)
+        if email_match:
+            result["email"] = email_match.group(0)
+
     raw_priority = str(data.get("priority") or "").strip().title()
-    if raw_priority in {"Urgent", "Hot", "Normal"}:
-        result["priority"] = raw_priority
+    result["priority"] = raw_priority if raw_priority in {"Urgent", "Hot", "Normal"} else "Normal"
 
     raw_intent = str(data.get("intent") or "").strip()
-    if raw_intent in {"Booking", "Pricing", "Injury/Medical", "Complaint", "General"}:
-        result["intent"] = raw_intent
-
-    raw_priority = str(data.get("priority") or "").strip().title()
-    if raw_priority in {"Urgent", "Hot", "Normal"}:
-        result["priority"] = raw_priority
-
-    raw_intent = str(data.get("intent") or "").strip()
-    if raw_intent in {"Booking", "Pricing", "Injury/Medical", "Complaint", "General"}:
-        result["intent"] = raw_intent
+    result["intent"] = (
+        raw_intent
+        if raw_intent in {"Booking", "Pricing", "Injury/Medical", "Complaint", "General"}
+        else "General"
+    )
 
     if not result.get("phone") and known_phone and len(known_phone) == 10:
         result["phone"] = f"+91 {known_phone[:5]} {known_phone[5:]}"
@@ -246,5 +233,12 @@ async def extract_call_summary(
         clean_tags = [str(t).strip() for t in raw_tags if str(t).strip()][:3]
         if clean_tags:
             result["tags"] = clean_tags
+
+    result["is_lead"] = _detect_is_lead(
+        full_transcript=full_transcript,
+        result=result,
+        raw_llm_flag=data.get("is_lead"),
+        known_phone=known_phone,
+    )
 
     return result

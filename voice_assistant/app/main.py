@@ -3,6 +3,8 @@ import sys
 import asyncio
 import json
 import time
+from datetime import datetime, timezone
+from datetime import datetime, timezone
 
 os.environ["PYTHONIOENCODING"] = "utf-8"
 if hasattr(sys.stdout, "reconfigure"):
@@ -11,7 +13,9 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from typing import Dict, List, Optional
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, Request, Depends, HTTPException, Query
+from pydantic import BaseModel, Depends, HTTPException, Query
+from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 import base64
@@ -27,6 +31,28 @@ from voice_assistant.app.services.stt import STTService
 from voice_assistant.app.services.call_summary import extract_call_summary, is_closing_reply
 from voice_assistant.app.services.call_db import save_call_record, list_calls, delete_call
 from voice_assistant.app.services.rag import rag_service
+from voice_assistant.app.services.supabase_service import (
+    get_current_user,
+    get_settings,
+    get_user_dashboard_data,
+    list_all_viewers,
+    require_owner,
+    save_supabase_call,
+    update_settings,
+    update_user_profile,
+    verify_supabase_token,
+)
+from voice_assistant.app.services.supabase_service import (
+    get_current_user,
+    get_settings,
+    get_user_dashboard_data,
+    list_all_viewers,
+    require_owner,
+    save_supabase_call,
+    update_settings,
+    update_user_profile,
+    verify_supabase_token,
+)
 from voice_assistant.app.api.llm_stream import router as llm_stream_router
 from voice_assistant.app.languages import (
     LANG_NAMES,
@@ -105,9 +131,10 @@ async def add_security_headers(request: Request, call_next):
 
 
 class ConversationSession:
-    def __init__(self, websocket: WebSocket, session_id: str):
+    def __init__(self, websocket: WebSocket, session_id: str, user_id: Optional[str] = None):
         self.websocket = websocket
         self.session_id = session_id
+        self.user_id = user_id
         self.conversation_history: List[Dict[str, str]] = []
         self.full_transcript: List[Dict[str, str]] = []  # Never truncated; used for post-call summary
         self.audio_manager = AudioStreamManager()
@@ -144,6 +171,8 @@ class ConversationSession:
         self._latest_summary: Optional[Dict[str, object]] = None
         self._inactivity_task: Optional[asyncio.Task] = None
         self.started_at: float = time.time()
+        self.started_at_iso: str = datetime.now(timezone.utc).isoformat()
+        self._call_saved: bool = False
         self._ending_on_inactivity = False
         self._audio_done_event = asyncio.Event()
         self._tts_streaming = False
@@ -258,9 +287,11 @@ class ConversationSession:
         self._inactivity_task = asyncio.create_task(_timeout())
 
     async def _finalize_and_push_summary(self, ended_reason: str = "completed"):
-        """Ensure summary extraction finishes and send the populated Call Summary to the UI."""
-        if not self.full_transcript:
+        """Ensure summary extraction finishes, save to Supabase from backend only, and push to UI."""
+        if not self.full_transcript or self._call_saved:
             return
+        self._call_saved = True
+
         summary = None
         if ended_reason == "completed" and self._summary_task:
             try:
@@ -275,10 +306,33 @@ class ConversationSession:
                 known_phone=self.collected_phone,
                 ended_reason=ended_reason,
             )
-        if summary:
-            elapsed = max(0, int(time.time() - self.started_at))
-            duration_str = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
-            summary["duration"] = duration_str
+
+        ended_at_iso = datetime.now(timezone.utc).isoformat()
+        elapsed = max(0, int(time.time() - self.started_at))
+        duration_str = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
+        summary = summary or {}
+        summary["duration"] = duration_str
+
+        if self.user_id:
+            try:
+                saved = await save_supabase_call(
+                    user_id=self.user_id,
+                    session_id=self.session_id,
+                    started_at_iso=self.started_at_iso,
+                    ended_at_iso=ended_at_iso,
+                    duration_seconds=elapsed,
+                    transcript=list(self.full_transcript),
+                    is_lead=bool(summary.get("is_lead", False)),
+                    ended_reason=ended_reason,
+                    summary=summary,
+                )
+                summary["call_date"] = saved["call_date"]
+                summary["call_time"] = saved["call_time"]
+                safe_print(f"[Supabase] Saved call {saved['id']} for user {self.user_id}")
+            except Exception as db_err:
+                self._call_saved = False
+                safe_print(f"[Supabase] Save error: {db_err}")
+        else:
             try:
                 saved = save_call_record(
                     session_id=self.session_id,
@@ -289,15 +343,12 @@ class ConversationSession:
                 summary["call_number"] = saved["call_number"]
                 summary["call_date"] = saved["call_date"]
                 summary["call_time"] = saved["call_time"]
-                safe_print(
-                    f"[DB] Saved Call #{saved['call_number']} ({saved['call_date']} {saved['call_time']})"
-                )
             except Exception as db_err:
                 safe_print(f"[DB] Save error: {db_err}")
 
-            self._latest_summary = summary
-            await self.send_message({"type": "call_summary", "summary": summary})
-            safe_print(f"[Summary] Pushed final Call Summary ({ended_reason}): {summary}")
+        self._latest_summary = summary
+        await self.send_message({"type": "call_summary", "summary": summary})
+        safe_print(f"[Summary] Pushed final Call Summary ({ended_reason})")
 
     def _schedule_hangup(self, delay: float = AUTO_HANGUP_DELAY_SEC):
         """Wait 3 seconds after closing audio finishes; if caller stays silent, push summary and end call."""
@@ -929,6 +980,10 @@ class ConversationSession:
 
     async def play_opening_greeting(self):
         self.started_at = time.time()
+        self.started_at_iso = datetime.now(timezone.utc).isoformat()
+        self._call_saved = False
+        self.started_at_iso = datetime.now(timezone.utc).isoformat()
+        self._call_saved = False
         try:
             greeting_path = os.path.join(os.path.dirname(__file__), "opening_message.txt")
             if os.path.exists(greeting_path):
@@ -1104,23 +1159,95 @@ async def twilio_websocket_endpoint(websocket: WebSocket):
         active_sessions.pop(session_id, None)
 
 
+class OnboardingPayload(BaseModel):
+    full_name: str
+    business_name: str
+
+
+class SettingsPayload(BaseModel):
+    cost_per_minute: float
+    value_per_lead: float
+
+
+@app.get("/api/me")
+async def api_me(user: dict = Depends(get_current_user)):
+    settings = await get_settings()
+    return {
+        "profile": user["profile"],
+        "is_owner": user["is_owner"],
+        "settings": settings,
+    }
+
+
+@app.post("/api/me/profile")
+async def api_update_my_profile(
+    payload: OnboardingPayload, user: dict = Depends(get_current_user)
+):
+    if not payload.full_name.strip() or not payload.business_name.strip():
+        raise HTTPException(status_code=400, detail="Name and business name are required")
+    profile = await update_user_profile(
+        user_id=user["id"],
+        full_name=payload.full_name,
+        business_name=payload.business_name,
+    )
+    return {"profile": profile, "is_owner": user["is_owner"]}
+
+
 @app.get("/api/calls")
-async def api_list_calls():
-    return {"calls": list_calls()}
+async def api_my_dashboard(user: dict = Depends(get_current_user)):
+    data = await get_user_dashboard_data(user["id"], read_only=False)
+    data["is_owner"] = user["is_owner"]
+    return data
 
 
-@app.delete("/api/calls/{call_id}")
-async def api_delete_call(call_id: int):
-    deleted = delete_call(call_id)
-    return {"deleted": deleted, "id": call_id}
+@app.get("/api/owner/users")
+async def api_owner_users(
+    search: str = "", owner: dict = Depends(require_owner)
+):
+    users = await list_all_viewers(search=search)
+    settings = await get_settings()
+    return {"users": users, "settings": settings}
+
+
+@app.get("/api/owner/users/{target_user_id}/dashboard")
+async def api_owner_user_dashboard(
+    target_user_id: str, owner: dict = Depends(require_owner)
+):
+    return await get_user_dashboard_data(target_user_id, read_only=True)
+
+
+@app.get("/api/owner/settings")
+async def api_owner_get_settings(owner: dict = Depends(require_owner)):
+    return {"settings": await get_settings()}
+
+
+@app.put("/api/owner/settings")
+async def api_owner_update_settings(
+    payload: SettingsPayload, owner: dict = Depends(require_owner)
+):
+    updated = await update_settings(
+        cost_per_minute=payload.cost_per_minute,
+        value_per_lead=payload.value_per_lead,
+    )
+    return {"settings": updated}
 
 
 @app.websocket("/ws/{session_id}")
-async def websocket_endpoint(websocket: WebSocket, session_id: str):
+async def websocket_endpoint(
+    websocket: WebSocket,
+    session_id: str,
+    token: Optional[str] = Query(default=None),
+):
     origin = _clean_origin(websocket.headers.get("origin", ""))
     if IS_PROD and origin and origin not in ALLOWED_ORIGINS:
         safe_print(f"[WS] Rejected origin={origin!r} | allowed={ALLOWED_ORIGINS}")
         await websocket.close(code=1008, reason="Forbidden origin")
+        return
+
+    try:
+        ws_user = await verify_supabase_token(token or "")
+    except HTTPException:
+        await websocket.close(code=1008, reason="Unauthorized")
         return
 
     if len(active_sessions) >= int(os.getenv("MAX_ACTIVE_SESSIONS", "15")):
@@ -1128,9 +1255,9 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
         return
 
     await websocket.accept()
-    safe_print(f"[WS] Session: {session_id}")
+    safe_print(f"[WS] Session: {session_id} | User: {ws_user['email']}")
 
-    session = ConversationSession(websocket, session_id)
+    session = ConversationSession(websocket, session_id, user_id=ws_user["id"])
     active_sessions[session_id] = session
 
     try:
@@ -1220,6 +1347,9 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
                             session.stt_phone_mode = False
                             session._summary_task = None
                             session._latest_summary = None
+                            session._call_saved = False
+                            session.started_at = time.time()
+                            session.started_at_iso = datetime.now(timezone.utc).isoformat()
                             await session.send_status("ready")
 
                     except json.JSONDecodeError:
@@ -1238,6 +1368,12 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     except Exception as e:
         safe_print(f"[WS] Error: {e}")
     finally:
+        has_user_turn = any(m.get("role") == "user" for m in session.full_transcript)
+        if has_user_turn and not session._call_saved:
+            try:
+                await session._finalize_and_push_summary(ended_reason="disconnected")
+            except Exception as e:
+                safe_print(f"[WS] Final save on disconnect failed: {e}")
         await session.cleanup()
         active_sessions.pop(session_id, None)
         safe_print(f"[WS] Cleaned up: {session_id}")
