@@ -13,8 +13,8 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from typing import Dict, List, Optional
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, Request, Depends, HTTPException, Query
-from pydantic import BaseModel, Depends, HTTPException, Query
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, Request, Depends, HTTPException, Query, Depends, HTTPException, Query, Depends, HTTPException, Query
+from pydantic import BaseModel
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
